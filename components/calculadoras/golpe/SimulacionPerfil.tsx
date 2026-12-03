@@ -73,6 +73,9 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
   const [modoBomba, setModoBomba] = useCampo("modoBomba", MODO_INERCIA);
   const [rpmTexto, setRpm] = useCampo("rpm", "1450");
   const [rendTexto, setRend] = useCampo("rendimiento", "75");
+  const [qOptTexto, setQOpt] = useCampo("qOptimo", "");
+  const [hOptTexto, setHOpt] = useCampo("hOptimo", "");
+  const [etaOptTexto, setEtaOpt] = useCampo("etaOptimo", "");
   const [inerciaTexto, setInercia] = useCampo("inercia", "");
   const [hCierreTexto, setHCierre] = useCampo("hCierre", "1,3");
   const [valvFilas, setValv] = useTabla("valvulas", []);
@@ -85,8 +88,14 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
   const nivelAsp = aNumero(aspTexto);
   const rend = aNumero(rendTexto) / 100;
   const rpm = aNumero(rpmTexto);
-  const potenciaKw = (998 * p.g * p.caudalM3s * p.alturaManometricaM) / (rend * 1000);
-  const inerciaThor = rpm > 0 && rend > 0 ? inerciaThorley(potenciaKw, rpm) : NaN;
+  // Thorley con la potencia en el punto óptimo de la bomba (como Allievi:
+  // P = ρ·g·Q·H/η con ρ = 1000). Vacío → el punto de servicio.
+  const opt = (t: string, porDefecto: number) => (t.trim() === "" ? porDefecto : aNumero(t));
+  const qOpt = opt(qOptTexto, p.caudalM3s * 1000) / 1000;
+  const hOpt = opt(hOptTexto, p.alturaManometricaM);
+  const etaOpt = opt(etaOptTexto, rend * 100) / 100;
+  const potenciaKw = (1000 * p.g * qOpt * hOpt) / (etaOpt * 1000);
+  const inerciaThor = rpm > 0 && potenciaKw > 0 ? inerciaThorley(potenciaKw, rpm) : NaN;
   const inerciaCargada = inerciaTexto.trim() === "" ? null : aNumero(inerciaTexto);
 
   const errores: string[] = [];
@@ -246,16 +255,32 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
             {inercia ? (
               <div className="grid grid-cols-2 gap-4">
                 <CampoNumerico id="rpm" etiqueta="Velocidad" sufijo="rpm" valor={rpmTexto} onChange={setRpm} />
-                <CampoNumerico id="rendimiento" etiqueta="Rendimiento" sufijo="%" valor={rendTexto} onChange={setRend} />
+                <CampoNumerico id="rendimiento" etiqueta="Rendimiento en servicio" sufijo="%" valor={rendTexto} onChange={setRend} />
                 <CampoNumerico
                   id="inercia"
                   etiqueta="Inercia bomba + motor I"
                   sufijo="kg·m²"
                   valor={inerciaTexto}
                   onChange={setInercia}
-                  advertencia={`Vacío: estimada con Thorley = ${Number.isFinite(inerciaThor) ? fmt(inerciaThor, 3) : "—"} kg·m² (P = ${Number.isFinite(potenciaKw) ? fmt(potenciaKw, 1) : "—"} kW). Mejor el dato del catálogo.`}
+                  advertencia="Vacío: se calcula con Thorley a partir del punto óptimo (abajo)."
                 />
                 <CampoNumerico id="hCierre" etiqueta="H a válvula cerrada / Hm" valor={hCierreTexto} onChange={setHCierre} advertencia="Forma de la curva; típico 1,2 a 1,4." />
+                <div className="col-span-2 space-y-3 rounded-md border border-border/70 p-3">
+                  <p className="text-xs font-medium">Inercia con los datos del punto óptimo de funcionamiento</p>
+                  <div className="grid grid-cols-3 gap-3">
+                    <CampoNumerico id="qOptimo" etiqueta="Caudal" sufijo="L/s" valor={qOptTexto} onChange={setQOpt} />
+                    <CampoNumerico id="hOptimo" etiqueta="Altura" sufijo="m" valor={hOptTexto} onChange={setHOpt} />
+                    <CampoNumerico id="etaOptimo" etiqueta="Rendimiento" sufijo="%" valor={etaOptTexto} onChange={setEtaOpt} />
+                  </div>
+                  <p className="font-mono text-sm tabular-nums">
+                    I = {Number.isFinite(inerciaThor) ? fmt(inerciaThor, 3) : "—"} kg·m² · P = {Number.isFinite(potenciaKw) ? fmt(potenciaKw, 3) : "—"} kW
+                    {inerciaCargada !== null && <span className="font-sans text-xs text-muted-foreground"> (no se usa: hay inercia cargada)</span>}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Thorley (1996), P = ρ·g·Q·H/η con la velocidad de arriba; igual que la calculadora de inercia de Allievi. Vacíos toman el
+                    punto de servicio. Si el catálogo da la inercia, cargala arriba.
+                  </p>
+                </div>
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">
