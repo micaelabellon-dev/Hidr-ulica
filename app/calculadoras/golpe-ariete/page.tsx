@@ -17,17 +17,16 @@ import { buscarCalculadora } from "@/lib/calculadoras/registry";
 const meta = buscarCalculadora("golpe-ariete");
 
 /**
- * Impulsión del pozo de bombeo de Sarandí (IMM, lámina 152), cortada antes del
- * cruce a distinto nivel (prog. 827,80) como el modelo de Allievi. Cotas de
- * zampeado del plano, con el tramo T1 de 5,2 m de la salida de la bomba.
- * Caudal y niveles son estimados (Q despejado de Mendiluce/Michaud con Hm 30).
+ * Ejemplo de impulsión real: perfil de una impulsión de fundición dúctil
+ * DN 200 hasta antes de un cruce a distinto nivel, con la bomba definida por
+ * su punto óptimo. Caudal y niveles son estimados.
  */
-const PERFIL_SARANDI = [
+const PERFIL_EJEMPLO = [
   [0, 2.3], [5.2, 5.4], [15.2, 5.42], [110.2, 5.55], [204, 7.01], [299, 9.55], [370.8, 11.56], [391.29, 12.99],
   [411.9, 14.54], [477.54, 17.17], [548.9, 20.9], [623.2, 23.32], [655.3, 23.45], [795.3, 25.85], [833, 26.25],
 ].map((f) => f.map((v) => String(v).replace(".", ",")));
 
-const EJEMPLO_SARANDI: Record<string, string> = {
+const EJEMPLO_IMPULSION: Record<string, string> = {
   material: "fundicion-ductil",
   modulo: "1700000",
   dn: "222",
@@ -39,11 +38,11 @@ const EJEMPLO_SARANDI: Record<string, string> = {
   hServicio: "30",
   hEstatica: "24,25",
   "modo-tiempo": "Mendiluce (parada de bomba)",
-  perfil: JSON.stringify(PERFIL_SARANDI),
+  perfil: JSON.stringify(PERFIL_EJEMPLO),
   cotaAspiracion: "2",
   modoBomba: "Inercia de la bomba (como Allievi)",
   rpm: "1455",
-  rendimiento: "75",
+  rendimiento: "",
   inercia: "",
   qOptimo: "76",
   hOptimo: "24,6",
@@ -116,10 +115,9 @@ export default function GolpeArietePage() {
           <button
             type="button"
             className={botonArchivo}
-            onClick={() => escribirCampos(meta.ruta, EJEMPLO_SARANDI)}
-            title="Impulsión de Sarandí cortada antes del puente, como el modelo de Allievi"
+            onClick={() => escribirCampos(meta.ruta, EJEMPLO_IMPULSION)}
           >
-            Ejemplo: impulsión Sarandí
+            Ejemplo
           </button>
           <BarraAcciones metodos={[]} metodo="" onMetodoChange={() => {}} />
         </div>

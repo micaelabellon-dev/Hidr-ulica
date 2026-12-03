@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inerciaThorley, simularMoc, validarMoc, type DatosMoc } from "./transitorio-moc";
+import { inerciaThorley, modeloBomba, simularMoc, validarMoc, type DatosMoc } from "./transitorio-moc";
 
 const D = 0.2;
 const A = (Math.PI * D * D) / 4;
@@ -91,5 +91,25 @@ describe("MOC: casos con solución conocida", () => {
     const I = inerciaThorley(15, 1450);
     expect(I).toBeGreaterThan(0.05);
     expect(I).toBeLessThan(0.5);
+  });
+});
+
+describe("curva universal desde el punto óptimo", () => {
+  const optimo = { caudalM3s: 0.076, alturaM: 24.6, rendimiento: 0.6621 };
+  const parada = { modo: "inercia" as const, inerciaKgm2: 0.644, rpm: 1455, rendimiento: 0.75, alturaCierreRel: 1.3, optimo };
+
+  it("pasa por el óptimo y por el punto de servicio y da un rendimiento razonable", () => {
+    const m = modeloBomba(0.039, 30, parada);
+    expect(m.desdeOptimo).toBe(true);
+    const H = (q: number) => m.hRef * (m.a0 + m.a2 * (q / m.qRef) ** 2);
+    expect(H(0.076)).toBeCloseTo(24.6, 9);
+    expect(H(0.039)).toBeCloseTo(30, 9);
+    expect(m.rendimientoServicio).toBeGreaterThan(0.45);
+    expect(m.rendimientoServicio).toBeLessThan(0.6621);
+  });
+
+  it("sin cambiar el régimen permanente", () => {
+    const r = simularMoc({ ...base, caudalM3s: 0.039, alturaManometricaM: 30.05, nivelDepositoM: 30, parada: { ...parada, inerciaKgm2: 1e6 }, duracionS: 2 });
+    r.hMax.forEach((h, i) => expect(Math.abs(h - r.hRegimen[i])).toBeLessThan(0.05));
   });
 });
