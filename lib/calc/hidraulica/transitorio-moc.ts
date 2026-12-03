@@ -48,10 +48,89 @@ export type ParadaBomba =
       /** Momento de inercia de bomba + motor (kg·m²). */
       inerciaKgm2: number;
       rpm: number;
+      /** Rendimiento en el punto de servicio (se ignora si hay punto óptimo). */
       rendimiento: number;
-      /** Altura a válvula cerrada / Hm (forma de la curva). */
+      /** Altura a válvula cerrada / Hm (forma de la curva; se ignora si hay punto óptimo). */
       alturaCierreRel: number;
+      /**
+       * Punto óptimo (de rendimiento máximo) de la bomba. Si está, la curva se
+       * arma como la «universal» de Allievi: H–Q y par escalados desde ese
+       * punto, y el rendimiento en servicio sale solo.
+       */
+      optimo?: PuntoOptimo;
     };
+
+export interface PuntoOptimo {
+  caudalM3s: number;
+  alturaM: number;
+  /** Fracción (0,6621 = 66,21 %). */
+  rendimiento: number;
+}
+
+/** Par a caudal nulo / par en el punto de referencia, a la misma velocidad. */
+const B0_PAR = 0.45;
+
+export interface ModeloBomba {
+  /** Caudal, altura y par de referencia (los del punto óptimo, o los de servicio). */
+  qRef: number;
+  hRef: number;
+  parRef: number;
+  /** H = hRef·(a0·α² + a2·(Q/qRef)²) */
+  a0: number;
+  a2: number;
+  rendimientoServicio: number;
+  alturaCierreM: number;
+  /** true si se armó desde el punto óptimo. */
+  desdeOptimo: boolean;
+  aviso: string | null;
+}
+
+/**
+ * Curva de la bomba para la parada con inercia. Con punto óptimo: parábola
+ * H–Q que pasa por el óptimo y por el punto de servicio (Q0, Hm), y par
+ * homólogo escalado con el par del óptimo, ρ·g·Q·H/(η·ω). El rendimiento en
+ * servicio es el que resulta de ese par.
+ */
+export function modeloBomba(caudalM3s: number, alturaManometricaM: number, p: Extract<ParadaBomba, { modo: "inercia" }>, g = 9.81): ModeloBomba {
+  const w = (2 * Math.PI * p.rpm) / 60;
+  const o = p.optimo;
+  if (o && o.caudalM3s > 0 && o.alturaM > 0 && o.rendimiento > 0) {
+    const vd = caudalM3s / o.caudalM3s;
+    const a2 = (alturaManometricaM / o.alturaM - 1) / (vd * vd - 1);
+    if (Math.abs(vd - 1) > 0.03 && Number.isFinite(a2) && a2 < 0) {
+      const parRef = (RHO_AGUA * g * o.caudalM3s * o.alturaM) / (o.rendimiento * w);
+      const parServ = parRef * (B0_PAR + (1 - B0_PAR) * vd);
+      return {
+        qRef: o.caudalM3s,
+        hRef: o.alturaM,
+        parRef,
+        a0: 1 - a2,
+        a2,
+        rendimientoServicio: (RHO_AGUA * g * caudalM3s * alturaManometricaM) / (parServ * w),
+        alturaCierreM: o.alturaM * (1 - a2),
+        desdeOptimo: true,
+        aviso: null,
+      };
+    }
+    const aviso =
+      Math.abs(vd - 1) <= 0.03
+        ? "El punto de servicio coincide con el óptimo: la forma de la curva sale de la altura a válvula cerrada / Hm."
+        : "El punto óptimo y el de servicio no forman una curva descendente (con más caudal tiene que haber menos altura): se usa la altura a válvula cerrada / Hm.";
+    const base = modeloBomba(caudalM3s, alturaManometricaM, { ...p, optimo: undefined, rendimiento: o.rendimiento }, g);
+    return { ...base, aviso };
+  }
+  return {
+    qRef: caudalM3s,
+    hRef: alturaManometricaM,
+    parRef: (RHO_AGUA * g * caudalM3s * alturaManometricaM) / (p.rendimiento * w),
+    a0: p.alturaCierreRel,
+    a2: 1 - p.alturaCierreRel,
+    rendimientoServicio: p.rendimiento,
+    alturaCierreM: alturaManometricaM * p.alturaCierreRel,
+    desdeOptimo: false,
+    aviso: null,
+  };
+}
 
 export interface DatosMoc {
   perfil: PuntoPerfil[];
@@ -170,8 +249,16 @@ export function validarMoc(d: DatosMoc): string[] {
   if (d.parada.modo === "inercia") {
     if (!(d.parada.inerciaKgm2 > 0)) e.push("La inercia tiene que ser mayor que cero.");
     if (!(d.parada.rpm > 0)) e.push("Las rpm tienen que ser mayores que cero.");
-    if (!(d.parada.rendimiento > 0 && d.parada.rendimiento <= 1)) e.push("El rendimiento va entre 0 y 1 (0,75 = 75 %).");
-    if (!(d.parada.alturaCierreRel > 1)) e.push("La altura a válvula cerrada tiene que ser mayor que Hm (relación > 1).");
+    const o = d.parada.optimo;
+    if (o) {
+      if (!(o.caudalM3s > 0 && o.alturaM > 0)) e.push("Faltan el caudal y la altura del punto óptimo.");
+      if (!(o.rendimiento > 0 && o.rendimiento <= 1)) e.push("El rendimiento óptimo va entre 0 y 100 %.");
+    }
+    const m = o && o.caudalM3s > 0 && o.alturaM > 0 && o.rendimiento > 0 ? modeloBomba(d.caudalM3s, d.alturaManometricaM, d.parada, d.g) : null;
+    if (!m || !m.desdeOptimo) {
+      if (!o && !(d.parada.rendimiento > 0 && d.parada.rendimiento <= 1)) e.push("El rendimiento va entre 0 y 1 (0,75 = 75 %).");
+      if (!(d.parada.alturaCierreRel > 1)) e.push("La altura a válvula cerrada tiene que ser mayor que Hm (relación > 1).");
+    }
   }
   d.valvulas.forEach((v, i) => {
     if (!(v.x > d.perfil[0]?.x && v.x < d.perfil[0]?.x + L)) e.push(`La válvula ${i + 1} tiene que estar entre la bomba y la llegada.`);
@@ -233,10 +320,14 @@ export function simularMoc(d: DatosMoc): ResultadoMoc {
   let bombaCerrada = false;
   let cierreBombaS: number | null = null;
   const omega0 = p.modo === "inercia" ? (2 * Math.PI * p.rpm) / 60 : 0;
-  const par0 = p.modo === "inercia" ? (RHO_AGUA * g * Q0 * d.alturaManometricaM) / (p.rendimiento * omega0) : 0;
-  const a0 = p.modo === "inercia" ? p.alturaCierreRel : 0;
-  const a2 = 1 - a0;
-  const b0 = 0.45; // par a caudal nulo / par nominal, a la misma velocidad
+  const mb = p.modo === "inercia" ? modeloBomba(Q0, d.alturaManometricaM, p, g) : null;
+  if (mb?.aviso) avisos.push(mb.aviso);
+  const qRef = mb?.qRef ?? Q0;
+  const hRef = mb?.hRef ?? 0;
+  const parRef = mb?.parRef ?? 0;
+  const a0 = mb?.a0 ?? 0;
+  const a2 = mb?.a2 ?? 0;
+  const b0 = B0_PAR;
 
   const pasos = Math.ceil(d.duracionS / dt);
   const cadaCuadro = Math.max(1, Math.ceil(pasos / 400));
@@ -405,12 +496,12 @@ export function simularMoc(d: DatosMoc): ResultadoMoc {
         q = 0;
       } else {
         // Velocidad: I·dω/dt = −Par, con el par homólogo β = b0·α² + (1 − b0)·α·v
-        const v = Qd[0] / Q0;
+        const v = Qd[0] / qRef;
         const beta = b0 * alfa * alfa + (1 - b0) * alfa * v;
-        alfa = Math.max(0, alfa - (dt * par0 * beta) / (p.inerciaKgm2 * omega0));
-        // Hasp + Hm·(a0·α² + a2·v²) = CM + B·Q
-        const AA = (d.alturaManometricaM * a2) / (Q0 * Q0);
-        const CC = d.nivelAspiracionM + d.alturaManometricaM * a0 * alfa * alfa - CM;
+        alfa = Math.max(0, alfa - (dt * parRef * beta) / (p.inerciaKgm2 * omega0));
+        // Hasp + Href·(a0·α² + a2·(Q/qRef)²) = CM + B·Q
+        const AA = (hRef * a2) / (qRef * qRef);
+        const CC = d.nivelAspiracionM + hRef * a0 * alfa * alfa - CM;
         const disc = B * B - 4 * AA * CC;
         q = disc >= 0 ? (B - Math.sqrt(disc)) / (2 * AA) : 0;
         if (!(q > 0)) {

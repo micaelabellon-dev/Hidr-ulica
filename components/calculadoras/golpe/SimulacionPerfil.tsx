@@ -8,7 +8,7 @@ import { CampoSeleccion } from "@/components/calculadoras/comun/CampoSeleccion";
 import { PanelMetricas } from "@/components/calculadoras/comun/PanelMetricas";
 import { TablaEditable } from "@/components/calculadoras/comun/TablaEditable";
 import { GraficoLineas } from "@/components/calculadoras/graficos/GraficoLineas";
-import { inerciaThorley, simularMoc, validarMoc, type DatosMoc, type Valvula } from "@/lib/calc/hidraulica/transitorio-moc";
+import { inerciaThorley, modeloBomba, simularMoc, validarMoc, type DatosMoc, type Valvula } from "@/lib/calc/hidraulica/transitorio-moc";
 import { aNumero, fmt } from "@/lib/calculadoras/formato";
 import { descargarXlsx } from "@/lib/calculadoras/tablas";
 
@@ -97,6 +97,19 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
   const potenciaKw = (1000 * p.g * qOpt * hOpt) / (etaOpt * 1000);
   const inerciaThor = rpm > 0 && potenciaKw > 0 ? inerciaThorley(potenciaKw, rpm) : NaN;
   const inerciaCargada = inerciaTexto.trim() === "" ? null : aNumero(inerciaTexto);
+  // Con el punto óptimo completo, la curva y el rendimiento en servicio salen solos (curva universal).
+  const conOptimo = [qOptTexto, hOptTexto, etaOptTexto].every((t) => t.trim() !== "");
+  const optimo = conOptimo ? { caudalM3s: qOpt, alturaM: hOpt, rendimiento: etaOpt } : undefined;
+  const paradaInercia = {
+    modo: "inercia" as const,
+    inerciaKgm2: inerciaCargada ?? inerciaThor,
+    rpm,
+    rendimiento: rend,
+    alturaCierreRel: aNumero(hCierreTexto),
+    optimo,
+  };
+  const curva = inercia && rpm > 0 && p.caudalM3s > 0 ? modeloBomba(p.caudalM3s, p.alturaManometricaM, paradaInercia, p.g) : null;
+  const curvaSola = curva?.desdeOptimo === true;
 
   const errores: string[] = [];
   const perfil = perfilFilas
@@ -119,7 +132,7 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
     alturaManometricaM: p.alturaManometricaM,
     nivelDepositoM: nivelAsp + p.alturaEstaticaM,
     parada: inercia
-      ? { modo: "inercia", inerciaKgm2: inerciaCargada ?? inerciaThor, rpm, rendimiento: rend, alturaCierreRel: aNumero(hCierreTexto) }
+      ? paradaInercia
       : { modo: "tiempo", tiempoS: p.tiempoParadaS },
     valvulas,
     cavitacion: cavTexto === "Sí",
@@ -255,7 +268,6 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
             {inercia ? (
               <div className="grid grid-cols-2 gap-4">
                 <CampoNumerico id="rpm" etiqueta="Velocidad" sufijo="rpm" valor={rpmTexto} onChange={setRpm} />
-                <CampoNumerico id="rendimiento" etiqueta="Rendimiento en servicio" sufijo="%" valor={rendTexto} onChange={setRend} />
                 <CampoNumerico
                   id="inercia"
                   etiqueta="Inercia bomba + motor I"
@@ -264,9 +276,8 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
                   onChange={setInercia}
                   advertencia="Vacío: se calcula con Thorley a partir del punto óptimo (abajo)."
                 />
-                <CampoNumerico id="hCierre" etiqueta="H a válvula cerrada / Hm" valor={hCierreTexto} onChange={setHCierre} advertencia="Forma de la curva; típico 1,2 a 1,4." />
                 <div className="col-span-2 space-y-3 rounded-md border border-border/70 p-3">
-                  <p className="text-xs font-medium">Inercia con los datos del punto óptimo de funcionamiento</p>
+                  <p className="text-xs font-medium">Rendimiento óptimo de la bomba</p>
                   <div className="grid grid-cols-3 gap-3">
                     <CampoNumerico id="qOptimo" etiqueta="Caudal" sufijo="L/s" valor={qOptTexto} onChange={setQOpt} />
                     <CampoNumerico id="hOptimo" etiqueta="Altura" sufijo="m" valor={hOptTexto} onChange={setHOpt} />
@@ -276,11 +287,24 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
                     I = {Number.isFinite(inerciaThor) ? fmt(inerciaThor, 3) : "—"} kg·m² · P = {Number.isFinite(potenciaKw) ? fmt(potenciaKw, 3) : "—"} kW
                     {inerciaCargada !== null && <span className="font-sans text-xs text-muted-foreground"> (no se usa: hay inercia cargada)</span>}
                   </p>
+                  {curvaSola && curva && (
+                    <p className="font-mono text-sm tabular-nums">
+                      η servicio = {fmt(curva.rendimientoServicio * 100, 1)} % · H a válvula cerrada = {fmt(curva.alturaCierreM, 1)} m
+                    </p>
+                  )}
+                  {curva?.aviso && <p className="text-xs text-muted-foreground">{curva.aviso}</p>}
                   <p className="text-xs text-muted-foreground">
-                    Thorley (1996), P = ρ·g·Q·H/η con la velocidad de arriba; igual que la calculadora de inercia de Allievi. Vacíos toman el
-                    punto de servicio. Si el catálogo da la inercia, cargala arriba.
+                    Como la curva universal de Allievi: la curva H–Q pasa por el punto óptimo y por el de servicio (caudal y Hm de arriba), el
+                    par se escala desde el óptimo y de ahí salen el rendimiento en servicio y la inercia (Thorley, P = ρ·g·Q·H/η). Si el
+                    catálogo da la inercia, cargala arriba.
                   </p>
                 </div>
+                {!curvaSola && (
+                  <>
+                    {!conOptimo && <CampoNumerico id="rendimiento" etiqueta="Rendimiento en servicio" sufijo="%" valor={rendTexto} onChange={setRend} />}
+                    <CampoNumerico id="hCierre" etiqueta="H a válvula cerrada / Hm" valor={hCierreTexto} onChange={setHCierre} advertencia="Forma de la curva; típico 1,2 a 1,4." />
+                  </>
+                )}
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">
