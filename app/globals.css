@@ -155,6 +155,8 @@
  */
 :root {
   --mat-agua: #bfe0f5;
+  --celda-activa: #f4ddcf;
+  --celda-fija: #6f95c0;
   --mat-agua-borde: #5ba3d6;
   --mat-tuberia: #e6dcd5;
   --mat-tuberia-borde: #a8968c;
@@ -180,6 +182,8 @@
 
 .dark {
   --mat-agua: #1c3e52;
+  --celda-activa: #5a4038;
+  --celda-fija: #4a7aa8;
   --mat-agua-borde: #4a8fc4;
   --mat-tuberia: #4a3d38;
   --mat-tuberia-borde: #94817a;
