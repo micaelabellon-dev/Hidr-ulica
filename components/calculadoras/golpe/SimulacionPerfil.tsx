@@ -40,6 +40,7 @@ const MODO_TIEMPO = "Caudal que baja a cero en T (Mendiluce)";
 const TIPOS = { ventosa: "Ventosa", retencion: "Retención", alivio: "Alivio" } as const;
 type Tipo = keyof typeof TIPOS;
 const HV = -10.09; // presión de vapor relativa (m)
+const GRIS_CLARO = "color-mix(in oklab, var(--muted-foreground) 45%, transparent)";
 
 const seleccion =
   "h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
@@ -121,6 +122,11 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
   // La simulación sólo se rehace cuando cambian los datos (no al mover el deslizador).
   const clave = errores.length === 0 ? JSON.stringify(datos) : "";
   const r = useSimulacion(clave);
+  // Con cavitación, la presión queda clavada en la de vapor (−10 m) y no se ve
+  // cuánto más "tiraría" la columna. Se corre también sin cavitación para
+  // mostrar esa mínima teórica como referencia.
+  const claveSin = clave && datos.cavitacion ? JSON.stringify({ ...datos, cavitacion: false }) : "";
+  const rSin = useSimulacion(claveSin);
   const nCuadros = r?.cuadros.length ?? 1;
   const cuadroVer = Math.min(cuadro, nCuadros - 1);
 
@@ -157,7 +163,11 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
     const subida = r.hMax[0] - r.hRegimen[0];
     const bajada = r.hRegimen[0] - r.hMin[0];
     const cavita = r.cavidadMax.some((v) => v > 0);
-    res = { pMax, pMin, iMax, iMin, iHMax, subida, bajada, cavita };
+    const hMinSin = rSin && rSin.x.length === r.x.length ? rSin.hMin : null;
+    const pMinSin = hMinSin ? pres(hMinSin) : null;
+    const iMinSin = pMinSin ? pMinSin.indexOf(Math.min(...pMinSin)) : -1;
+    const verSin = pMinSin !== null && pMinSin[iMinSin] < HV + 0.05;
+    res = { pMax, pMin, iMax, iMin, iHMax, subida, bajada, cavita, hMinSin, pMinSin, iMinSin, verSin };
   }
 
   const xs = r?.x ?? [];
@@ -309,8 +319,9 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
             <CampoNumerico id="duracion" etiqueta="Duración simulada" sufijo="s" valor={duracionTexto} onChange={setDuracion} />
           </div>
           <p className="-mt-4 text-xs text-muted-foreground">
-            Con «No» la presión puede bajar por debajo de −10 m, que físicamente no pasa: sirve para comparar con programas que no
-            la modelan.
+            Con «Sí», la línea gris clarita de los gráficos muestra hasta dónde bajaría la presión si no cavitara (−14, −20 m…):
+            cuanto más abajo de −10 m, más fuerte la separación de columna. Con «No» la presión puede bajar de −10 m, que
+            físicamente no pasa: sirve para comparar con programas que no la modelan.
           </p>
         </div>
 
@@ -330,7 +341,7 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
                   {
                     etiqueta: "Presión mínima",
                     valor: `${fmt(res.pMin[res.iMin], 1)} m.c.a.`,
-                    nota: `a ${fmt(r.x[res.iMin], 0)} m${res.cavita ? " · cavita" : ""}`,
+                    nota: `a ${fmt(r.x[res.iMin], 0)} m${res.cavita ? " · cavita" : ""}${res.verSin && res.pMinSin ? ` · sin cavitación: ${fmt(res.pMinSin[res.iMinSin], 1)} m a ${fmt(r.x[res.iMinSin], 0)} m` : ""}`,
                     destacada: true,
                   },
                   {
@@ -353,6 +364,7 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
                   serie("max", "Máxima", "var(--serie-2)", r.hMax),
                   serie("reg", "Régimen permanente", "var(--serie-1)", r.hRegimen),
                   serie("min", "Mínima", "var(--serie-3)", r.hMin),
+                  ...(res.verSin && res.hMinSin ? [serie("minsin", "Mínima sin cavitación (teórica)", GRIS_CLARO, res.hMinSin)] : []),
                   serie("z", "Eje de la tubería", "var(--mat-canal-borde)", r.z),
                   serie("vap", "Presión de vapor (eje − 10 m)", "var(--mat-critico)", r.z.map((z) => z + HV), true),
                 ]}
@@ -366,7 +378,7 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
 
               <GraficoLineas
                 titulo="Presiones sobre la tubería (altura piezométrica − cota del eje)"
-                series={[serie("pmax", "Máxima", "var(--serie-2)", res.pMax), serie("preg", "Régimen", "var(--serie-1)", r.hRegimen.map((h, i) => h - r.z[i])), serie("pmin", "Mínima", "var(--serie-3)", res.pMin)]}
+                series={[serie("pmax", "Máxima", "var(--serie-2)", res.pMax), serie("preg", "Régimen", "var(--serie-1)", r.hRegimen.map((h, i) => h - r.z[i])), serie("pmin", "Mínima", "var(--serie-3)", res.pMin), ...(res.verSin && res.pMinSin ? [serie("pminsin", "Mínima sin cavitación (teórica)", GRIS_CLARO, res.pMinSin)] : [])]}
                 referenciasY={[...(p.presionNominalM ? [{ y: p.presionNominalM, etiqueta: `PN ${fmt(p.presionNominalM / 10.197, 0)} bar` }] : []), { y: 0, etiqueta: "atmosférica" }, { y: HV, etiqueta: "vapor" }]}
                 formatoX={(x) => fmt(x, 0)}
                 formatoY={(y) => fmt(y, 0)}
