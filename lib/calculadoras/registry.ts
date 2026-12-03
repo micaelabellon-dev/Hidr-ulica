@@ -13,6 +13,9 @@ export type IdCalculadora =
   | "balance-embalse"
   | "tormenta-tr"
   | "mce-amortiguacion"
+  | "darcy-acuifero"
+  | "acuifero-celdas"
+  | "celdas-transitorio"
   | "amoniaco-libre"
   | "laguna-facultativa"
   | "humedal-vertical"
@@ -29,7 +32,7 @@ export interface CalculadoraMeta {
   nombre: string;
   descripcion: string;
   ruta: string;
-  categoria: "Flujo a presión" | "Estaciones de bombeo" | "Flujo a superficie libre" | "Hidrología" | "Calidad de agua" | "Tratamiento de efluentes" | "Potabilización" | "Calidad de aire";
+  categoria: "Flujo a presión" | "Estaciones de bombeo" | "Flujo a superficie libre" | "Hidrología" | "Agua subterránea" | "Calidad de agua" | "Tratamiento de efluentes" | "Potabilización" | "Calidad de aire";
   /** Métodos o fórmulas entre los que se puede elegir, para que la tarjeta los muestre como "norma". */
   metodosDisponibles: readonly string[];
 }
@@ -106,6 +109,33 @@ export const registroCalculadoras: CalculadoraMeta[] = [
     ruta: "/calculadoras/mce-amortiguacion",
     categoria: "Hidrología",
     metodosDisponibles: ["Hidrograma unitario triangular", "Desbordes / Kirpich / FAA", "Salida de SWMM"],
+  },
+  {
+    id: "darcy-acuifero",
+    nombre: "Darcy y propiedades del acuífero",
+    descripcion:
+      "Caudal, velocidad de Darcy y velocidad real, tiempo de tránsito y validez por Reynolds; transmisividad, volumen liberado por el almacenamiento y K equivalente de estratos.",
+    ruta: "/calculadoras/darcy-acuifero",
+    categoria: "Agua subterránea",
+    metodosDisponibles: ["Darcy", "Estratos"],
+  },
+  {
+    id: "acuifero-celdas",
+    nombre: "Modelo de acuífero por celdas",
+    descripcion:
+      "Niveles piezométricos en planta en régimen permanente por diferencias finitas: zonas de transmisividad, pozos, recarga, ríos y lagos con conductancia, bordes de nivel fijo, isopiezas y balance.",
+    ruta: "/calculadoras/acuifero-celdas",
+    categoria: "Agua subterránea",
+    metodosDisponibles: ["Diferencias finitas"],
+  },
+  {
+    id: "celdas-transitorio",
+    nombre: "Flujo transitorio por celdas",
+    descripcion:
+      "Evolución en el tiempo de los niveles en una fila de celdas (acuífero confinado): bajada de un embalse, bordes impermeables, ríos con lecho colmatado y pozos, con esquema explícito o implícito.",
+    ruta: "/calculadoras/celdas-transitorio",
+    categoria: "Agua subterránea",
+    metodosDisponibles: ["Explícito", "Implícito"],
   },
   {
     id: "amoniaco-libre",

@@ -124,6 +124,16 @@ export default function AlcancePage() {
             área sin amortiguar.
           </p>
           <p>
+            <strong className="text-foreground">Agua subterránea.</strong> Darcy vale para flujo laminar (Re ≤ 1 a
+            10); la velocidad real usa la porosidad efectiva y no considera dispersión. El modelo por celdas
+            resuelve el régimen permanente de un acuífero confinado (T constante en el tiempo) con diferencias
+            finitas en celdas cuadradas, media armónica entre celdas y el intercambio con ríos por conductancia,
+            igual que las planillas de clase; para un acuífero libre con descensos grandes la transmisividad
+            cambiaría con el nivel y el resultado deja de valer. El transitorio por celdas es unidimensional:
+            el explícito solo es estable con λ ≤ 1/2, el implícito siempre, y ambos tienen el error de
+            discretización de Δx y Δt.
+          </p>
+          <p>
             <strong className="text-foreground">Amoníaco libre.</strong> Equilibrio NH₄⁺ ⇌ NH₃ con el pKa
             según temperatura de Emerson et al. (1975), válido entre 0 y 50 °C en agua dulce: no
             corrige por fuerza iónica, así que en agua salobre o de mar sobrestima la fracción libre.
