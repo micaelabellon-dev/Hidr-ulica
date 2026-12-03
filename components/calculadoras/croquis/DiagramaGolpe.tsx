@@ -153,7 +153,7 @@ export function DiagramaGolpe(p: DiagramaGolpeProps) {
         <circle cx={cx} cy={cy} r={rInt} className="fill-mat-agua" stroke="var(--mat-agua-borde)" />
         <line x1={cx - rExt} x2={cx + rExt} y1={cy + rExt + 10} y2={cy + rExt + 10} stroke="var(--mat-cota)" />
         <text x={cx} y={cy + rExt + 24} textAnchor="middle" {...T}>
-          DN {fmt(p.diametroExteriorMm, 0)}
+          DE {fmt(p.diametroExteriorMm, 0)}
         </text>
         <text x={cx} y={cy + rExt + 37} textAnchor="middle" {...T_SUAVE}>
           e {fmt(p.espesorMm, 1)} · Di {fmt(p.diametroInteriorMm, 1)} mm

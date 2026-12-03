@@ -8,6 +8,7 @@ import { CampoSeleccion } from "@/components/calculadoras/comun/CampoSeleccion";
 import { PanelFormulas } from "@/components/calculadoras/comun/PanelFormulas";
 import { PanelMetricas } from "@/components/calculadoras/comun/PanelMetricas";
 import { DiagramaGolpe } from "@/components/calculadoras/croquis/DiagramaGolpe";
+import { SimulacionPerfil } from "@/components/calculadoras/golpe/SimulacionPerfil";
 import { GraficoLineas } from "@/components/calculadoras/graficos/GraficoLineas";
 import { calcularGolpe, MATERIALES_GOLPE, sobrepresionEnX } from "@/lib/calc/hidraulica/golpe-ariete";
 import { aNumero, fmt } from "@/lib/calculadoras/formato";
@@ -24,7 +25,7 @@ export default function GolpeArietePage() {
   const [moduloTexto, setModulo] = useCampo("modulo", "9000");
   const [hServicioTexto, setHServicio] = useCampo("hServicio", "15,97");
   const [hEstaticaTexto, setHEstatica] = useCampo("hEstatica", "4,36");
-  const [modoTiempo, setModoTiempo] = useCampo("modoTiempo", "Mendiluce (parada de bomba)");
+  const [modoTiempo, setModoTiempo] = useCampo("modo-tiempo", "Mendiluce (parada de bomba)");
   const [tiempoTexto, setTiempo] = useCampo("tiempo", "10");
   const [gTexto, setG] = useCampo("g", "9,81");
   const [pnTexto, setPn] = useCampo("pn", "6");
@@ -202,7 +203,7 @@ export default function GolpeArietePage() {
               <PanelFormulas
                 titulo="Ver cálculo"
                 filas={[
-                  { etiqueta: "D interior", formula: "DN − 2e", sustitucion: `${fmt(datos.diametroExteriorMm, 1)} − 2·${fmt(datos.espesorMm, 2)}`, valor: `${fmt(r.diametroInteriorMm, 1)} mm` },
+                  { etiqueta: "D interior", formula: "DE − 2e", sustitucion: `${fmt(datos.diametroExteriorMm, 1)} − 2·${fmt(datos.espesorMm, 2)}`, valor: `${fmt(r.diametroInteriorMm, 1)} mm` },
                   { etiqueta: "V", formula: "Q / (π·D²/4)", sustitucion: `${fmt(datos.caudalLs / 1000, 4)} / (π·${fmt(r.diametroInteriorMm / 1000, 4)}²/4)`, valor: `${fmt(r.velocidadMs, 3)} m/s` },
                   { etiqueta: "k", formula: "10¹⁰ / E", sustitucion: `10¹⁰ / (${fmt(datos.moduloKpCm2, 0)} · 10⁴)`, valor: fmt(r.coefK, 3) },
                   {
@@ -249,6 +250,21 @@ export default function GolpeArietePage() {
           )}
         </div>
       </div>
+
+      {r && (
+        <SimulacionPerfil
+          diametroInteriorM={r.diametroInteriorMm / 1000}
+          celeridadMs={r.celeridadMs}
+          caudalM3s={datos.caudalLs / 1000}
+          alturaManometricaM={datos.alturaManometricaM}
+          alturaEstaticaM={hEstatica}
+          longitudM={L}
+          tiempoParadaS={r.tiempoCierreS}
+          g={datos.g}
+          presionNominalM={datos.presionNominalM}
+          sobrepresionFormulaM={r.sobrepresionM}
+        />
+      )}
     </main>
   );
 }

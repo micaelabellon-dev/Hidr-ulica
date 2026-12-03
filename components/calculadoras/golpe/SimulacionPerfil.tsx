@@ -1,0 +1,485 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useCampo, useTabla } from "@/lib/hooks/useCampo";
+import { ListaAvisos, ListaErrores, botonArchivo } from "@/components/calculadoras/comun/BarraArchivos";
+import { CampoNumerico } from "@/components/calculadoras/comun/CampoNumerico";
+import { CampoSeleccion } from "@/components/calculadoras/comun/CampoSeleccion";
+import { PanelMetricas } from "@/components/calculadoras/comun/PanelMetricas";
+import { TablaEditable } from "@/components/calculadoras/comun/TablaEditable";
+import { GraficoLineas } from "@/components/calculadoras/graficos/GraficoLineas";
+import { inerciaThorley, simularMoc, validarMoc, type DatosMoc, type Valvula } from "@/lib/calc/hidraulica/transitorio-moc";
+import { aNumero, fmt } from "@/lib/calculadoras/formato";
+import { descargarXlsx } from "@/lib/calculadoras/tablas";
+
+interface SimulacionPerfilProps {
+  diametroInteriorM: number;
+  celeridadMs: number;
+  caudalM3s: number;
+  alturaManometricaM: number;
+  alturaEstaticaM: number;
+  longitudM: number;
+  /** T de Mendiluce o el cargado a mano. */
+  tiempoParadaS: number;
+  g: number;
+  presionNominalM: number | null;
+  /** ΔH de las fórmulas simples, para comparar. */
+  sobrepresionFormulaM: number;
+}
+
+const PERFIL_EJEMPLO = [
+  ["0", "0"],
+  ["90", "2,5"],
+  ["200", "1,2"],
+  ["300", "3,8"],
+  ["380", "3,5"],
+];
+
+const MODO_INERCIA = "Inercia de la bomba (como Allievi)";
+const MODO_TIEMPO = "Caudal que baja a cero en T (Mendiluce)";
+const TIPOS = { ventosa: "Ventosa", retencion: "Retención", alivio: "Alivio" } as const;
+type Tipo = keyof typeof TIPOS;
+const HV = -10.09; // presión de vapor relativa (m)
+
+const seleccion =
+  "h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
+const entrada =
+  "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-right font-mono text-sm tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
+
+function valvulaDeFila(f: string[]): Valvula | null {
+  const [tipo, xs, as, bs] = f;
+  const x = aNumero(xs ?? "");
+  const a = aNumero(as ?? "");
+  const b = aNumero(bs ?? "");
+  if (tipo === "ventosa") return { tipo, x, dEntradaMm: a, dSalidaMm: Number.isFinite(b) ? b : 0 };
+  if (tipo === "retencion") return { tipo, x };
+  if (tipo === "alivio") return { tipo, x, taradoM: a, dMm: b };
+  return null;
+}
+
+/** Corre la simulación sólo cuando cambian los datos (serializados en `clave`). */
+function useSimulacion(clave: string) {
+  return useMemo(() => (clave ? simularMoc(JSON.parse(clave) as DatosMoc) : null), [clave]);
+}
+
+/**
+ * Simulación del transitorio con el perfil real de la impulsión por el método
+ * de las características, con válvulas a lo largo de la tubería.
+ */
+export function SimulacionPerfil(p: SimulacionPerfilProps) {
+  const [perfilFilas, setPerfil] = useTabla("perfil", PERFIL_EJEMPLO);
+  const [aspTexto, setAsp] = useCampo("cotaAspiracion", "0");
+  const [modoBomba, setModoBomba] = useCampo("modoBomba", MODO_INERCIA);
+  const [rpmTexto, setRpm] = useCampo("rpm", "1450");
+  const [rendTexto, setRend] = useCampo("rendimiento", "75");
+  const [inerciaTexto, setInercia] = useCampo("inercia", "");
+  const [hCierreTexto, setHCierre] = useCampo("hCierre", "1,3");
+  const [valvFilas, setValv] = useTabla("valvulas", []);
+  const [cavTexto, setCav] = useCampo("cavitacion", "Sí");
+  const [duracionTexto, setDuracion] = useCampo("duracion", "60");
+  const [cuadro, setCuadro] = useState(0);
+  const [animando, setAnimando] = useState(false);
+
+  const inercia = modoBomba !== MODO_TIEMPO;
+  const nivelAsp = aNumero(aspTexto);
+  const rend = aNumero(rendTexto) / 100;
+  const rpm = aNumero(rpmTexto);
+  const potenciaKw = (998 * p.g * p.caudalM3s * p.alturaManometricaM) / (rend * 1000);
+  const inerciaThor = rpm > 0 && rend > 0 ? inerciaThorley(potenciaKw, rpm) : NaN;
+  const inerciaCargada = inerciaTexto.trim() === "" ? null : aNumero(inerciaTexto);
+
+  const errores: string[] = [];
+  const perfil = perfilFilas
+    .filter((f) => f.some((c) => c.trim() !== ""))
+    .map((f, i) => {
+      const x = aNumero(f[0] ?? "");
+      const z = aNumero(f[1] ?? "");
+      if (!Number.isFinite(x) || !Number.isFinite(z)) errores.push(`Perfil, fila ${i + 1}: falta la progresiva o la cota.`);
+      return { x, z };
+    });
+  if (!Number.isFinite(nivelAsp)) errores.push("La cota de la lámina en la aspiración no es un número.");
+  const valvulas = valvFilas.map(valvulaDeFila).filter((v): v is Valvula => v !== null);
+
+  const datos: DatosMoc = {
+    perfil,
+    diametroInteriorM: p.diametroInteriorM,
+    celeridadMs: p.celeridadMs,
+    caudalM3s: p.caudalM3s,
+    nivelAspiracionM: nivelAsp,
+    alturaManometricaM: p.alturaManometricaM,
+    nivelDepositoM: nivelAsp + p.alturaEstaticaM,
+    parada: inercia
+      ? { modo: "inercia", inerciaKgm2: inerciaCargada ?? inerciaThor, rpm, rendimiento: rend, alturaCierreRel: aNumero(hCierreTexto) }
+      : { modo: "tiempo", tiempoS: p.tiempoParadaS },
+    valvulas,
+    cavitacion: cavTexto === "Sí",
+    duracionS: aNumero(duracionTexto),
+    g: p.g,
+  };
+  if (errores.length === 0) errores.push(...validarMoc(datos));
+
+  // La simulación sólo se rehace cuando cambian los datos (no al mover el deslizador).
+  const clave = errores.length === 0 ? JSON.stringify(datos) : "";
+  const r = useSimulacion(clave);
+  const nCuadros = r?.cuadros.length ?? 1;
+  const cuadroVer = Math.min(cuadro, nCuadros - 1);
+
+  useEffect(() => {
+    if (!animando) return;
+    const id = setInterval(() => setCuadro((c) => (c + 1 >= nCuadros ? 0 : c + 1)), 60);
+    return () => clearInterval(id);
+  }, [animando, nCuadros]);
+
+  const L = perfil.length >= 2 ? perfil[perfil.length - 1].x - perfil[0].x : 0;
+  const avisos: string[] = [];
+  if (L > 0 && Math.abs(L - p.longitudM) > 0.01 * p.longitudM)
+    avisos.push(`El perfil mide ${fmt(L, 0)} m y arriba la longitud es ${fmt(p.longitudM, 0)} m: la simulación usa el largo del perfil.`);
+  if (r) avisos.push(...r.avisos);
+
+  const cambiarValvula = (i: number, col: number, valor: string) => setValv(valvFilas.map((f, k) => (k === i ? f.map((c, j) => (j === col ? valor : c)) : f)));
+  const cambiarTipo = (i: number, tipo: Tipo) =>
+    setValv(valvFilas.map((f, k) => (k === i ? [tipo, f[1], tipo === "ventosa" ? "80" : tipo === "alivio" ? String(Math.round(p.presionNominalM ?? 60)) : "", tipo === "ventosa" ? "5" : tipo === "alivio" ? "50" : ""] : f)));
+  const agregarValvula = () => {
+    // Por defecto, una ventosa en el punto más alto del perfil.
+    const alto = perfil.reduce((m, q) => (q.z > m.z ? q : m), perfil[0] ?? { x: 0, z: 0 });
+    setValv([...valvFilas, ["ventosa", String(Math.round(alto?.x ?? 0)), "80", "5"]]);
+  };
+
+  // Resultados derivados
+  let res = null;
+  if (r) {
+    const pres = (h: number[]) => h.map((v, i) => v - r.z[i]);
+    const pMax = pres(r.hMax);
+    const pMin = pres(r.hMin);
+    const iMax = pMax.indexOf(Math.max(...pMax));
+    const iMin = pMin.indexOf(Math.min(...pMin));
+    const iHMax = r.hMax.indexOf(Math.max(...r.hMax));
+    const subida = r.hMax[0] - r.hRegimen[0];
+    const bajada = r.hRegimen[0] - r.hMin[0];
+    const cavita = r.cavidadMax.some((v) => v > 0);
+    res = { pMax, pMin, iMax, iMin, iHMax, subida, bajada, cavita };
+  }
+
+  const xs = r?.x ?? [];
+  const serie = (id: string, nombre: string, color: string, ys: number[], discontinua = false) => ({
+    id,
+    nombre,
+    color,
+    discontinua,
+    puntos: xs.map((x, i) => ({ x, y: ys[i] })),
+  });
+
+  const descargar = () => {
+    if (!r || !res) return;
+    descargarXlsx(
+      [
+        {
+          hoja: "Envolventes",
+          encabezados: ["Progresiva (m)", "Cota eje (m)", "H régimen (m)", "H máx (m)", "H mín (m)", "p máx (m.c.a.)", "p mín (m.c.a.)", "Cavidad máx (L)"],
+          filas: r.x.map((x, i) => [x, r.z[i], r.hRegimen[i], r.hMax[i], r.hMin[i], res.pMax[i], res.pMin[i], r.cavidadMax[i] * 1000]),
+          formatos: ["0.0", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00", "0.000"],
+        },
+        {
+          hoja: "Bomba",
+          encabezados: ["t (s)", "H (m)", "Q (L/s)", "Velocidad relativa"],
+          filas: r.bomba.map((b) => [b.t, b.h, b.q * 1000, b.velocidadRel]),
+          formatos: ["0.000", "0.00", "0.00", "0.000"],
+        },
+      ],
+      "golpe-ariete-perfil.xlsx"
+    );
+  };
+
+  return (
+    <section className="space-y-6 border-t border-border pt-8">
+      <div>
+        <p className="spec-label">Simulación con el perfil</p>
+        <h2 className="text-2xl font-medium">Método de las características</h2>
+        <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
+          Lo mismo que hace Allievi: divide la impulsión en tramos y sigue las ondas de presión paso a paso con el perfil real, la
+          inercia de la bomba, la cavitación y las válvulas. Usa el caudal, el diámetro, la celeridad y la Hm de arriba.
+        </p>
+      </div>
+
+      <div className="grid gap-x-8 gap-y-10 lg:grid-cols-2">
+        <div className="min-w-0 space-y-6">
+          <div className="space-y-3">
+            <p className="spec-label">Perfil de la impulsión</p>
+            <p className="text-xs text-muted-foreground">
+              Progresiva desde la bomba y cota del eje de la tubería. Se puede pegar desde Excel. Las cotas van en el mismo
+              sistema que la cota de la lámina en la aspiración.
+            </p>
+            <TablaEditable
+              id="tabla-perfil"
+              columnas={[
+                { titulo: "Progresiva", sufijo: "m", ejemplo: "0" },
+                { titulo: "Cota eje", sufijo: "m", ejemplo: "0" },
+              ]}
+              filas={perfilFilas}
+              onChange={setPerfil}
+              porPagina={15}
+              filaNueva={() => ["", ""]}
+            />
+            <div className="grid grid-cols-2 gap-4">
+              <CampoNumerico id="cotaAspiracion" etiqueta="Cota de la lámina en la aspiración" sufijo="m" valor={aspTexto} onChange={setAsp} />
+              <div className="space-y-1.5 text-sm">
+                <p className="text-muted-foreground">Nivel en el depósito</p>
+                <p className="font-mono tabular-nums">{Number.isFinite(nivelAsp) ? `${fmt(nivelAsp + p.alturaEstaticaM, 2)} m` : "—"}</p>
+                <p className="text-xs text-muted-foreground">aspiración + altura estática</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <p className="spec-label">Parada de la bomba</p>
+            <CampoSeleccion id="modoBomba" etiqueta="Cómo se para" valor={inercia ? MODO_INERCIA : MODO_TIEMPO} opciones={[MODO_INERCIA, MODO_TIEMPO]} onChange={setModoBomba} />
+            {inercia ? (
+              <div className="grid grid-cols-2 gap-4">
+                <CampoNumerico id="rpm" etiqueta="Velocidad" sufijo="rpm" valor={rpmTexto} onChange={setRpm} />
+                <CampoNumerico id="rendimiento" etiqueta="Rendimiento" sufijo="%" valor={rendTexto} onChange={setRend} />
+                <CampoNumerico
+                  id="inercia"
+                  etiqueta="Inercia bomba + motor I"
+                  sufijo="kg·m²"
+                  valor={inerciaTexto}
+                  onChange={setInercia}
+                  advertencia={`Vacío: estimada con Thorley = ${Number.isFinite(inerciaThor) ? fmt(inerciaThor, 3) : "—"} kg·m² (P = ${Number.isFinite(potenciaKw) ? fmt(potenciaKw, 1) : "—"} kW). Mejor el dato del catálogo.`}
+                />
+                <CampoNumerico id="hCierre" etiqueta="H a válvula cerrada / Hm" valor={hCierreTexto} onChange={setHCierre} advertencia="Forma de la curva; típico 1,2 a 1,4." />
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                El caudal en la bomba baja linealmente a cero en T = {fmt(p.tiempoParadaS, 2)} s (el T de arriba) y la retención cierra.
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <p className="spec-label">Válvulas en la tubería</p>
+            {valvFilas.length === 0 && <p className="text-xs text-muted-foreground">Sin válvulas. La bomba ya tiene su retención.</p>}
+            {valvFilas.map((f, i) => {
+              const tipo = (f[0] in TIPOS ? f[0] : "ventosa") as Tipo;
+              return (
+                <div key={i} className="grid grid-cols-[7.5rem_1fr_1fr_1fr_auto] items-end gap-2 text-xs">
+                  <label className="space-y-1">
+                    <span className="text-muted-foreground">Tipo</span>
+                    <select className={seleccion} value={tipo} onChange={(e) => cambiarTipo(i, e.target.value as Tipo)} aria-label={`Tipo de la válvula ${i + 1}`}>
+                      {Object.entries(TIPOS).map(([k, n]) => (
+                        <option key={k} value={k}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted-foreground">Progresiva (m)</span>
+                    <input className={entrada} inputMode="decimal" value={f[1] ?? ""} onChange={(e) => cambiarValvula(i, 1, e.target.value)} />
+                  </label>
+                  {tipo === "retencion" ? (
+                    <span className="col-span-2 pb-2 text-muted-foreground">cierra cuando el agua se da vuelta</span>
+                  ) : (
+                    <>
+                      <label className="space-y-1">
+                        <span className="text-muted-foreground">{tipo === "ventosa" ? "Ø admisión (mm)" : "Tarado (m.c.a.)"}</span>
+                        <input className={entrada} inputMode="decimal" value={f[2] ?? ""} onChange={(e) => cambiarValvula(i, 2, e.target.value)} />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-muted-foreground">{tipo === "ventosa" ? "Ø expulsión (mm)" : "Ø (mm)"}</span>
+                        <input className={entrada} inputMode="decimal" value={f[3] ?? ""} onChange={(e) => cambiarValvula(i, 3, e.target.value)} />
+                      </label>
+                    </>
+                  )}
+                  <button type="button" className="h-9 px-2 text-muted-foreground hover:text-foreground" onClick={() => setValv(valvFilas.filter((_, k) => k !== i))} aria-label={`Quitar la válvula ${i + 1}`}>
+                    ✕
+                  </button>
+                </div>
+              );
+            })}
+            <button type="button" className={botonArchivo} onClick={agregarValvula}>
+              + Agregar válvula
+            </button>
+            <p className="text-xs text-muted-foreground">
+              Ventosa: deja entrar aire por la admisión cuando la presión baja de la atmosférica y lo saca por la expulsión (un
+              orificio chico la amortigua). Alivio: descarga cuando la presión pasa el tarado.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <CampoSeleccion id="cavitacion" etiqueta="Cavitación (separación de columna)" valor={cavTexto === "Sí" ? "Sí" : "No"} opciones={["Sí", "No"]} onChange={setCav} />
+            <CampoNumerico id="duracion" etiqueta="Duración simulada" sufijo="s" valor={duracionTexto} onChange={setDuracion} />
+          </div>
+          <p className="-mt-4 text-xs text-muted-foreground">
+            Con «No» la presión puede bajar por debajo de −10 m, que físicamente no pasa: sirve para comparar con programas que no
+            la modelan.
+          </p>
+        </div>
+
+        <div className="min-w-0 space-y-6">
+          <ListaErrores titulo="Revisá el perfil y las válvulas" errores={errores} />
+          {r && res && (
+            <>
+              <PanelMetricas
+                horizontal
+                metricas={[
+                  {
+                    etiqueta: "Presión máxima",
+                    valor: `${fmt(res.pMax[res.iMax], 1)} m.c.a.`,
+                    nota: `a ${fmt(r.x[res.iMax], 0)} m${p.presionNominalM ? ` · PN = ${fmt(p.presionNominalM, 0)} m${res.pMax[res.iMax] > p.presionNominalM ? " · la supera" : ""}` : ""}`,
+                    destacada: true,
+                  },
+                  {
+                    etiqueta: "Presión mínima",
+                    valor: `${fmt(res.pMin[res.iMin], 1)} m.c.a.`,
+                    nota: `a ${fmt(r.x[res.iMin], 0)} m${res.cavita ? " · cavita" : ""}`,
+                    destacada: true,
+                  },
+                  {
+                    etiqueta: "En la bomba",
+                    valor: `+${fmt(res.subida, 1)} / −${fmt(res.bajada, 1)} m`,
+                    nota: `fórmulas: ±${fmt(p.sobrepresionFormulaM, 1)} m`,
+                  },
+                  {
+                    etiqueta: "Retención de la bomba",
+                    valor: r.cierreBombaS === null ? "no cierra" : `cierra a ${fmt(r.cierreBombaS, 2)} s`,
+                    nota: `${r.tramos} tramos · Δt = ${fmt(r.dtS * 1000, 1)} ms · f = ${fmt(r.factorFriccion, 4)}`,
+                  },
+                ]}
+              />
+              <ListaAvisos avisos={avisos} />
+
+              <GraficoLineas
+                titulo="Envolventes de altura piezométrica sobre el perfil"
+                series={[
+                  serie("max", "Máxima", "var(--serie-2)", r.hMax),
+                  serie("reg", "Régimen permanente", "var(--serie-1)", r.hRegimen),
+                  serie("min", "Mínima", "var(--serie-3)", r.hMin),
+                  serie("z", "Eje de la tubería", "var(--mat-canal-borde)", r.z),
+                  serie("vap", "Presión de vapor (eje − 10 m)", "var(--mat-critico)", r.z.map((z) => z + HV), true),
+                ]}
+                formatoX={(x) => fmt(x, 0)}
+                formatoY={(y) => fmt(y, 0)}
+                formatoXTooltip={(x) => `progresiva ${fmt(x, 0)} m`}
+                formatoValor={(y) => `${fmt(y, 2)} m`}
+                ejeX="Progresiva (m)"
+                ejeY="Cota / altura piezométrica (m)"
+              />
+
+              <GraficoLineas
+                titulo="Presiones sobre la tubería (altura piezométrica − cota del eje)"
+                series={[serie("pmax", "Máxima", "var(--serie-2)", res.pMax), serie("preg", "Régimen", "var(--serie-1)", r.hRegimen.map((h, i) => h - r.z[i])), serie("pmin", "Mínima", "var(--serie-3)", res.pMin)]}
+                referenciasY={[...(p.presionNominalM ? [{ y: p.presionNominalM, etiqueta: `PN ${fmt(p.presionNominalM / 10.197, 0)} bar` }] : []), { y: 0, etiqueta: "atmosférica" }, { y: HV, etiqueta: "vapor" }]}
+                formatoX={(x) => fmt(x, 0)}
+                formatoY={(y) => fmt(y, 0)}
+                formatoXTooltip={(x) => `progresiva ${fmt(x, 0)} m`}
+                formatoValor={(y) => `${fmt(y, 2)} m.c.a.`}
+                ejeX="Progresiva (m)"
+                ejeY="Presión (m.c.a.)"
+                alto={220}
+              />
+
+              <div className="space-y-2">
+                <GraficoLineas
+                  titulo={`Línea piezométrica en t = ${fmt(r.cuadros[cuadroVer].t, 2)} s`}
+                  series={[
+                    serie("hmaxa", "Máxima", "var(--serie-2)", r.hMax, true),
+                    serie("hmina", "Mínima", "var(--serie-3)", r.hMin, true),
+                    serie("hnow", "Ahora", "var(--serie-1)", r.cuadros[cuadroVer].h),
+                    serie("za", "Eje de la tubería", "var(--mat-canal-borde)", r.z),
+                  ]}
+                  formatoX={(x) => fmt(x, 0)}
+                  formatoY={(y) => fmt(y, 0)}
+                  formatoXTooltip={(x) => `progresiva ${fmt(x, 0)} m`}
+                  formatoValor={(y) => `${fmt(y, 2)} m`}
+                  ejeX="Progresiva (m)"
+                  ejeY="Altura piezométrica (m)"
+                  alto={220}
+                />
+                <div className="flex items-center gap-3 text-xs text-muted-foreground print:hidden">
+                  <button type="button" className={botonArchivo} onClick={() => setAnimando(!animando)}>
+                    {animando ? "Pausa" : "Animar"}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={nCuadros - 1}
+                    value={cuadroVer}
+                    onChange={(e) => {
+                      setAnimando(false);
+                      setCuadro(Number(e.target.value));
+                    }}
+                    className="flex-1 accent-[var(--primary)]"
+                    aria-label="Instante que se dibuja"
+                  />
+                  <span className="w-14 text-right font-mono tabular-nums">{fmt(r.cuadros[cuadroVer].t, 2)} s</span>
+                </div>
+              </div>
+
+              <GraficoLineas
+                titulo="En la bomba"
+                series={[
+                  { id: "hb", nombre: "Altura piezométrica (m)", color: "var(--serie-1)", puntos: r.bomba.map((b) => ({ x: b.t, y: b.h })) },
+                  { id: "qb", nombre: "Caudal (L/s)", color: "var(--serie-2)", puntos: r.bomba.map((b) => ({ x: b.t, y: b.q * 1000 })) },
+                ]}
+                formatoX={(t) => fmt(t, 0)}
+                formatoY={(y) => fmt(y, 0)}
+                formatoXTooltip={(t) => `t = ${fmt(t, 2)} s`}
+                formatoValor={(y) => fmt(y, 2)}
+                ejeX="Tiempo (s)"
+                ejeY="m · L/s"
+                alto={200}
+              />
+
+              {r.valvulas.length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-border/70">
+                  <table className="w-full border-collapse text-right font-mono text-xs tabular-nums">
+                    <thead className="bg-muted font-sans text-[11px] text-muted-foreground">
+                      <tr>
+                        {["Válvula", "Progresiva", "p mín", "p máx", "Resultado"].map((h) => (
+                          <th key={h} className="px-2 py-1.5 font-medium first:text-left">
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {r.valvulas.map((e, k) => (
+                        <tr key={k} className="border-t border-border/60">
+                          <td className="px-2 py-1.5 text-left font-sans">{TIPOS[e.valvula.tipo]}</td>
+                          <td className="px-2 py-1.5">{fmt(e.xReal, 0)} m</td>
+                          <td className="px-2 py-1.5">{fmt(Math.abs(res.pMin[e.nudo]) < 0.05 ? 0 : res.pMin[e.nudo], 1)}</td>
+                          <td className="px-2 py-1.5">{fmt(res.pMax[e.nudo], 1)}</td>
+                          <td className="px-2 py-1.5 font-sans">
+                            {e.valvula.tipo === "ventosa"
+                              ? e.abrio
+                                ? `entró aire, máx. ${fmt(e.aireMaxM3 * 1000, 1)} L`
+                                : "no abrió"
+                              : e.valvula.tipo === "retencion"
+                                ? e.cierreS === null
+                                  ? "no cerró"
+                                  : `cerró a ${fmt(e.cierreS, 2)} s`
+                                : e.descargaMaxM3s > 0
+                                  ? `descargó hasta ${fmt(e.descargaMaxM3s * 1000, 1)} L/s`
+                                  : "no abrió"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <button type="button" className={botonArchivo} onClick={descargar}>
+                Descargar resultados (.xlsx)
+              </button>
+              <p className="text-[11px] text-muted-foreground">
+                Las fórmulas de arriba (Joukowsky, Michaud con el T de Mendiluce) suponen la impulsión recta y horizontal y el
+                caudal bajando en línea recta; la simulación tiene en cuenta el perfil, la inercia real de la bomba, la cavitación en
+                los puntos altos y las válvulas, por eso los números pueden diferir. Presiones en m.c.a. relativas a la atmosférica.
+              </p>
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
