@@ -1,8 +1,8 @@
 "use client";
 
-import { useCampo } from "@/lib/hooks/useCampo";
+import { escribirCampos, useCampo } from "@/lib/hooks/useCampo";
 import { BarraAcciones } from "@/components/calculadoras/comun/BarraAcciones";
-import { ListaAvisos, ListaErrores } from "@/components/calculadoras/comun/BarraArchivos";
+import { ListaAvisos, ListaErrores, botonArchivo } from "@/components/calculadoras/comun/BarraArchivos";
 import { CampoNumerico } from "@/components/calculadoras/comun/CampoNumerico";
 import { CampoSeleccion } from "@/components/calculadoras/comun/CampoSeleccion";
 import { PanelFormulas } from "@/components/calculadoras/comun/PanelFormulas";
@@ -15,6 +15,41 @@ import { aNumero, fmt } from "@/lib/calculadoras/formato";
 import { buscarCalculadora } from "@/lib/calculadoras/registry";
 
 const meta = buscarCalculadora("golpe-ariete");
+
+/**
+ * Impulsión del pozo de bombeo de Sarandí (IMM, lámina 152), cortada antes del
+ * cruce a distinto nivel (prog. 827,80) como el modelo de Allievi. Cotas de
+ * zampeado del plano, con el tramo T1 de 5,2 m de la salida de la bomba.
+ * Caudal y niveles son estimados (Q despejado de Mendiluce/Michaud con Hm 30).
+ */
+const PERFIL_SARANDI = [
+  [0, 2.3], [5.2, 5.4], [15.2, 5.42], [110.2, 5.55], [204, 7.01], [299, 9.55], [370.8, 11.56], [391.29, 12.99],
+  [411.9, 14.54], [477.54, 17.17], [548.9, 20.9], [623.2, 23.32], [655.3, 23.45], [795.3, 25.85], [833, 26.25],
+].map((f) => f.map((v) => String(v).replace(".", ",")));
+
+const EJEMPLO_SARANDI: Record<string, string> = {
+  material: "fundicion-ductil",
+  modulo: "1700000",
+  dn: "222",
+  espesor: "9,5",
+  longitud: "833",
+  pn: "",
+  caudal: "39",
+  g: "9,81",
+  hServicio: "30",
+  hEstatica: "24,25",
+  "modo-tiempo": "Mendiluce (parada de bomba)",
+  perfil: JSON.stringify(PERFIL_SARANDI),
+  cotaAspiracion: "2",
+  modoBomba: "Inercia de la bomba (como Allievi)",
+  rpm: "1455",
+  rendimiento: "75",
+  inercia: "0,7",
+  hCierre: "1,3",
+  valvulas: "[]",
+  cavitacion: "Sí",
+  duracion: "60",
+};
 
 export default function GolpeArietePage() {
   const [caudalTexto, setCaudal] = useCampo("caudal", "12,5");
@@ -74,7 +109,17 @@ export default function GolpeArietePage() {
           <p className="spec-label">{meta.categoria} · Calculadoras</p>
           <h1 className="text-4xl font-medium">{meta.nombre}</h1>
         </div>
-        <BarraAcciones metodos={[]} metodo="" onMetodoChange={() => {}} />
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={botonArchivo}
+            onClick={() => escribirCampos(meta.ruta, EJEMPLO_SARANDI)}
+            title="Impulsión de Sarandí cortada antes del puente, como el modelo de Allievi"
+          >
+            Ejemplo: impulsión Sarandí
+          </button>
+          <BarraAcciones metodos={[]} metodo="" onMetodoChange={() => {}} />
+        </div>
       </div>
 
       <div className="grid gap-x-8 gap-y-10 lg:grid-cols-2">
