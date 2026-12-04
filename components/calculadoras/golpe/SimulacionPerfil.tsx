@@ -47,12 +47,67 @@ const seleccion =
 const entrada =
   "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-right font-mono text-sm tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
 
+/**
+ * Fila de válvula guardada: [tipo, progresiva, a, b, modo, curva admisión, curva expulsión].
+ * En las ventosas, modo "curvas" usa las curvas (JSON de filas de texto) en lugar de los diámetros.
+ */
+const CURVAS = "curvas";
+
+/** Curvas de ejemplo de una ventosa admisión DN 80 + expulsión DN 15 (Δp en bar, Q en m³/s). */
+const CURVA_ADM_EJEMPLO = [
+  ["0", "0"],
+  ["0,07", "0,35"],
+  ["0,14", "0,4943"],
+  ["0,21", "0,6062"],
+  ["0,28", "0,6975"],
+  ["0,35", "0,7793"],
+];
+const CURVA_EXP_EJEMPLO = [
+  ["0", "0"],
+  ["0,07", "0,0092"],
+  ["0,14", "0,0131"],
+  ["0,21", "0,016"],
+  ["0,28", "0,0183"],
+  ["0,35", "0,0207"],
+  ["0,42", "0,0227"],
+  ["0,49", "0,0245"],
+  ["0,56", "0,0262"],
+  ["0,63", "0,0277"],
+  ["0,7", "0,0293"],
+  ["1", "0,0355"],
+];
+
+function filasDeJson(t: string | undefined, porDefecto: string[][]): string[][] {
+  try {
+    const v: unknown = JSON.parse(t ?? "");
+    if (Array.isArray(v) && v.every((f) => Array.isArray(f))) return v as string[][];
+  } catch {
+    // vacío o corrupto
+  }
+  return porDefecto;
+}
+
+function curvaDeFilas(filas: string[][]): [number, number][] {
+  return filas.filter((f) => f.some((c) => (c ?? "").trim() !== "")).map((f) => [aNumero(f[0] ?? ""), aNumero(f[1] ?? "")]);
+}
+
 function valvulaDeFila(f: string[]): Valvula | null {
   const [tipo, xs, as, bs] = f;
   const x = aNumero(xs ?? "");
   const a = aNumero(as ?? "");
   const b = aNumero(bs ?? "");
-  if (tipo === "ventosa") return { tipo, x, dEntradaMm: a, dSalidaMm: Number.isFinite(b) ? b : 0 };
+  if (tipo === "ventosa") {
+    if (f[4] === CURVAS)
+      return {
+        tipo,
+        x,
+        dEntradaMm: 0,
+        dSalidaMm: 0,
+        curvaAdmision: curvaDeFilas(filasDeJson(f[5], CURVA_ADM_EJEMPLO)),
+        curvaExpulsion: curvaDeFilas(filasDeJson(f[6], CURVA_EXP_EJEMPLO)),
+      };
+    return { tipo, x, dEntradaMm: a, dSalidaMm: Number.isFinite(b) ? b : 0 };
+  }
   if (tipo === "retencion") return { tipo, x };
   if (tipo === "alivio") return { tipo, x, taradoM: a, dMm: b };
   return null;
@@ -82,6 +137,7 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
   const [cavTexto, setCav] = useCampo("cavitacion", "Sí");
   const [duracionTexto, setDuracion] = useCampo("duracion", "60");
   const [cuadro, setCuadro] = useState(0);
+  const [factorTexto, setFactor] = useState("0,1");
   const [animando, setAnimando] = useState(false);
 
   const inercia = modoBomba !== MODO_TIEMPO;
@@ -165,6 +221,27 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
   if (r) avisos.push(...r.avisos);
 
   const cambiarValvula = (i: number, col: number, valor: string) => setValv(valvFilas.map((f, k) => (k === i ? f.map((c, j) => (j === col ? valor : c)) : f)));
+  const cambiarFila = (i: number, cambios: Record<number, string>) =>
+    setValv(
+      valvFilas.map((f, k) => {
+        if (k !== i) return f;
+        const n = [...f];
+        while (n.length < 7) n.push("");
+        for (const [j, val] of Object.entries(cambios)) n[Number(j)] = val;
+        return n;
+      })
+    );
+  const escalarExpulsion = (i: number) => {
+    const factor = aNumero(factorTexto);
+    if (!(factor > 0)) return;
+    const filas = filasDeJson(valvFilas[i][6], CURVA_EXP_EJEMPLO);
+    const escaladas = filas.map(([dp, q]) => [dp, Number.isFinite(aNumero(q ?? "")) ? String(+(aNumero(q ?? "") * factor).toPrecision(4)).replace(".", ",") : q]);
+    cambiarFila(i, { 6: JSON.stringify(escaladas) });
+  };
+  const copiarCurvas = (i: number) => {
+    const f = valvFilas[i];
+    setValv(valvFilas.map((g, k) => (k !== i && g[0] === "ventosa" ? [g[0], g[1], g[2] ?? "", g[3] ?? "", CURVAS, f[5] ?? "", f[6] ?? ""] : g)));
+  };
   const cambiarTipo = (i: number, tipo: Tipo) =>
     setValv(valvFilas.map((f, k) => (k === i ? [tipo, f[1], tipo === "ventosa" ? "80" : tipo === "alivio" ? String(Math.round(p.presionNominalM ?? 60)) : "", tipo === "ventosa" ? "5" : tipo === "alivio" ? "50" : ""] : f)));
   const agregarValvula = () => {
@@ -336,6 +413,8 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
                   </label>
                   {tipo === "retencion" ? (
                     <span className="col-span-2 pb-2 text-muted-foreground">cierra cuando el agua se da vuelta</span>
+                  ) : tipo === "ventosa" && f[4] === CURVAS ? (
+                    <span className="col-span-2 pb-2 text-muted-foreground">según las curvas (abajo)</span>
                   ) : (
                     <>
                       <label className="space-y-1">
@@ -351,6 +430,64 @@ export function SimulacionPerfil(p: SimulacionPerfilProps) {
                   <button type="button" className="h-9 px-2 text-muted-foreground hover:text-foreground" onClick={() => setValv(valvFilas.filter((_, k) => k !== i))} aria-label={`Quitar la válvula ${i + 1}`}>
                     ✕
                   </button>
+                  {tipo === "ventosa" && (
+                    <div className="col-span-5 -mt-1 flex flex-wrap items-center gap-2 pb-1">
+                      <span className="text-muted-foreground">Definida por</span>
+                      <select
+                        className={seleccion.replace("h-9 w-full", "h-8 w-auto")}
+                        value={f[4] === CURVAS ? CURVAS : "diametros"}
+                        onChange={(e) => cambiarFila(i, { 4: e.target.value === CURVAS ? CURVAS : "" })}
+                        aria-label={`Cómo se define la ventosa ${i + 1}`}
+                      >
+                        <option value="diametros">Diámetros de los orificios</option>
+                        <option value={CURVAS}>Curvas de admisión y expulsión (como Allievi)</option>
+                      </select>
+                    </div>
+                  )}
+                  {tipo === "ventosa" && f[4] === CURVAS && (
+                    <div className="col-span-5 space-y-3 rounded-md border border-border/70 p-3">
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {(
+                          [
+                            [5, "Curva de admisión", CURVA_ADM_EJEMPLO],
+                            [6, "Curva de expulsión", CURVA_EXP_EJEMPLO],
+                          ] as const
+                        ).map(([col, titulo, ejemplo]) => (
+                          <div key={col} className="min-w-0 space-y-1.5">
+                            <p className="font-medium">{titulo}</p>
+                            <TablaEditable
+                              id={`curva-${i}-${col}`}
+                              columnas={[
+                                { titulo: "Dif. P", sufijo: "bar", ejemplo: "0,07" },
+                                { titulo: "Q aire", sufijo: "m³/s", ejemplo: "0,35" },
+                              ]}
+                              filas={filasDeJson(f[col], ejemplo)}
+                              onChange={(filas) => cambiarFila(i, { [col]: JSON.stringify(filas) })}
+                              porPagina={12}
+                              filaNueva={() => ["", ""]}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-muted-foreground">Multiplicar el caudal de expulsión por</span>
+                        <input className={entrada.replace("h-9 w-full", "h-8 w-20")} inputMode="decimal" value={factorTexto} onChange={(e) => setFactor(e.target.value)} aria-label="Factor para la curva de expulsión" />
+                        <button type="button" className={botonArchivo} onClick={() => escalarExpulsion(i)}>
+                          Aplicar
+                        </button>
+                        {valvFilas.filter((g) => g[0] === "ventosa").length > 1 && (
+                          <button type="button" className={botonArchivo} onClick={() => copiarCurvas(i)}>
+                            Copiar estas curvas a las otras ventosas
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-muted-foreground">
+                        Caudal de aire libre según la diferencia de presión con la atmósfera. Se pegan tal cual los valores de las curvas de
+                        Allievi. Fuera del rango de la tabla sigue como un orificio (Q ∝ √Δp). Achicar la expulsión (×0,1 ≈ orificio de 4–5 mm
+                        en una DN 15) simula una ventosa antiariete (non-slam).
+                      </p>
+                    </div>
+                  )}
                 </div>
               );
             })}

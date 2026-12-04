@@ -37,9 +37,23 @@ export interface PuntoPerfil {
 }
 
 export type Valvula =
-  | { tipo: "ventosa"; x: number; dEntradaMm: number; dSalidaMm: number }
+  | {
+      tipo: "ventosa";
+      x: number;
+      dEntradaMm: number;
+      dSalidaMm: number;
+      /**
+       * Curvas del fabricante, como en Allievi: pares [Δp (bar), Q aire (m³/s)].
+       * Si están, reemplazan al orificio del diámetro correspondiente.
+       */
+      curvaAdmision?: CurvaAire;
+      curvaExpulsion?: CurvaAire;
+    }
   | { tipo: "retencion"; x: number }
   | { tipo: "alivio"; x: number; taradoM: number; dMm: number };
+
+/** Curva de una ventosa: pares [diferencia de presión (bar), caudal de aire libre (m³/s)]. */
+export type CurvaAire = readonly (readonly [number, number])[];
 
 export type ParadaBomba =
   | { modo: "tiempo"; tiempoS: number }
@@ -232,6 +246,40 @@ function caudalAire(pAbs: number, area: number): number {
   return (-0.686 * CD_AIRE * area * pAbs) / Math.sqrt(R_AIRE * T_AIRE);
 }
 
+/** Diferencia de presión hasta la que se extrapola la admisión (flujo crítico, ~0,48 atm). */
+const DP_CRITICO_BAR = 0.48;
+
+/**
+ * Caudal de aire libre (m³/s) de una curva para una diferencia de presión
+ * en bar. Interpola linealmente desde (0, 0); más allá del último punto sigue
+ * como un orificio (Q ∝ √Δp) y, si `tope`, se planta en el flujo crítico.
+ */
+export function caudalDeCurva(curva: CurvaAire, dpBar: number, tope = false): number {
+  if (dpBar <= 0 || curva.length === 0) return 0;
+  let xa = 0;
+  let qa = 0;
+  for (const [x, q] of curva) {
+    if (x <= 0) continue;
+    if (dpBar <= x) return qa + ((q - qa) * (dpBar - xa)) / (x - xa);
+    xa = x;
+    qa = q;
+  }
+  const dp = tope ? Math.min(dpBar, Math.max(DP_CRITICO_BAR, xa)) : dpBar;
+  return qa * Math.sqrt(dp / xa);
+}
+
+/** Errores de una curva de ventosa (vacío si está bien). */
+export function validarCurvaAire(curva: CurvaAire): string | null {
+  const puntos = curva.filter(([x]) => x > 0);
+  if (puntos.length === 0) return "necesita al menos un punto con Δp > 0";
+  if (curva.some(([x, q]) => !Number.isFinite(x) || !Number.isFinite(q) || x < 0 || q < 0)) return "hay valores vacíos o negativos";
+  for (let i = 1; i < curva.length; i++) {
+    if (!(curva[i][0] > curva[i - 1][0])) return "Δp tiene que ir creciendo";
+    if (curva[i][1] < curva[i - 1][1]) return "el caudal no puede bajar cuando sube Δp";
+  }
+  return null;
+}
+
 export function validarMoc(d: DatosMoc): string[] {
   const e: string[] = [];
   if (d.perfil.length < 2) e.push("El perfil necesita al menos dos puntos (bomba y llegada).");
@@ -262,7 +310,17 @@ export function validarMoc(d: DatosMoc): string[] {
   }
   d.valvulas.forEach((v, i) => {
     if (!(v.x > d.perfil[0]?.x && v.x < d.perfil[0]?.x + L)) e.push(`La válvula ${i + 1} tiene que estar entre la bomba y la llegada.`);
-    if (v.tipo === "ventosa" && !(v.dEntradaMm > 0 && v.dSalidaMm >= 0)) e.push(`Ventosa ${i + 1}: faltan los diámetros de admisión y expulsión.`);
+    if (v.tipo === "ventosa") {
+      if (!v.curvaAdmision && !(v.dEntradaMm > 0)) e.push(`Ventosa ${i + 1}: falta el diámetro de admisión.`);
+      if (!v.curvaExpulsion && !(v.dSalidaMm >= 0)) e.push(`Ventosa ${i + 1}: falta el diámetro de expulsión.`);
+      for (const [nombre, c] of [
+        ["admisión", v.curvaAdmision],
+        ["expulsión", v.curvaExpulsion],
+      ] as const) {
+        const err = c ? validarCurvaAire(c) : null;
+        if (err) e.push(`Ventosa ${i + 1}, curva de ${nombre}: ${err}.`);
+      }
+    }
     if (v.tipo === "alivio" && !(v.dMm > 0 && Number.isFinite(v.taradoM))) e.push(`Alivio ${i + 1}: faltan presión de tarado y diámetro.`);
   });
   return e;
@@ -420,7 +478,15 @@ export function simularMoc(d: DatosMoc): ResultadoMoc {
         const a = s.vol + 0.5 * dt * (Qd[i] - Qu[i]) - (0.5 * dt * (CP + CM)) / B;
         const kk = H_ATM - z[i];
         const volDe = (u: number) => a + b * (u - kk);
-        const masaDe = (u: number) => Math.max(0, s.masa + caudalAire(u * rg, areaDe(u)) * dt);
+        // Caudal másico de aire (kg/s): con curvas, aire libre a densidad atmosférica.
+        const rhoAtm = (H_ATM * rg) / (R_AIRE * T_AIRE);
+        const flujo = (u: number) => {
+          const dpBar = (Math.abs(u - H_ATM) * rg) / 1e5;
+          if (u < H_ATM && v.curvaAdmision) return rhoAtm * caudalDeCurva(v.curvaAdmision, dpBar, true);
+          if (u >= H_ATM && v.curvaExpulsion) return -rhoAtm * caudalDeCurva(v.curvaExpulsion, dpBar);
+          return caudalAire(u * rg, areaDe(u));
+        };
+        const masaDe = (u: number) => Math.max(0, s.masa + flujo(u) * dt);
         const fu = (u: number) => u * volDe(u) - (masaDe(u) * R_AIRE * T_AIRE) / rg;
         let lo = Math.max(H_VAPOR, kk - a / b);
         let hP = NaN;

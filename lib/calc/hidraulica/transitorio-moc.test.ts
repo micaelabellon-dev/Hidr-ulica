@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inerciaThorley, modeloBomba, simularMoc, validarMoc, type DatosMoc } from "./transitorio-moc";
+import { caudalDeCurva, inerciaThorley, modeloBomba, simularMoc, validarCurvaAire, validarMoc, type DatosMoc } from "./transitorio-moc";
 
 const D = 0.2;
 const A = (Math.PI * D * D) / 4;
@@ -111,5 +111,34 @@ describe("curva universal desde el punto óptimo", () => {
   it("sin cambiar el régimen permanente", () => {
     const r = simularMoc({ ...base, caudalM3s: 0.039, alturaManometricaM: 30.05, nivelDepositoM: 30, parada: { ...parada, inerciaKgm2: 1e6 }, duracionS: 2 });
     r.hMax.forEach((h, i) => expect(Math.abs(h - r.hRegimen[i])).toBeLessThan(0.05));
+  });
+});
+
+describe("ventosas con curvas del fabricante", () => {
+  // Curvas de una ventosa admisión DN 80 + expulsión DN 15 (formato Allievi: bar, m³/s).
+  const ADM = [[0, 0], [0.07, 0.35], [0.14, 0.4943], [0.21, 0.6062], [0.28, 0.6975], [0.35, 0.7793]] as const;
+  const EXP = [[0, 0], [0.07, 0.0092], [0.14, 0.0131], [0.21, 0.016], [0.28, 0.0183], [0.35, 0.0207], [0.42, 0.0227], [0.49, 0.0245], [0.56, 0.0262], [0.63, 0.0277], [0.7, 0.0293], [1, 0.0355]] as const;
+
+  it("interpola, extrapola como orificio y valida", () => {
+    expect(caudalDeCurva(EXP, 0.035)).toBeCloseTo(0.0046, 6);
+    expect(caudalDeCurva(EXP, 4)).toBeCloseTo(0.0355 * 2, 6);
+    expect(caudalDeCurva(ADM, 1, true)).toBeCloseTo(0.7793 * Math.sqrt(0.48 / 0.35), 6);
+    expect(validarCurvaAire(EXP)).toBeNull();
+    expect(validarCurvaAire([[0, 0], [0.1, 0.02], [0.05, 0.03]])).not.toBeNull();
+  });
+
+  it("expulsión rápida da golpe al cerrar; restringida (×0,1) no", () => {
+    const perfil = [{ x: 0, z: 0 }, { x: 500, z: 25 }, { x: 1000, z: 0 }];
+    const d: DatosMoc = { ...base, perfil, alturaManometricaM: 40.5, nivelDepositoM: 40, cavitacion: true, duracionS: 40 };
+    const con = (exp: readonly (readonly [number, number])[]) =>
+      simularMoc({ ...d, valvulas: [{ tipo: "ventosa", x: 500, dEntradaMm: 0, dSalidaMm: 0, curvaAdmision: ADM, curvaExpulsion: exp }] });
+    const rapida = con(EXP);
+    const lenta = con(EXP.map(([p, q]) => [p, q * 0.1] as const));
+    const max = (r: ReturnType<typeof simularMoc>) => Math.max(...r.hMax.map((h, i) => h - r.z[i]));
+    expect(rapida.valvulas[0].abrio).toBe(true);
+    expect(max(lenta)).toBeLessThan(max(rapida));
+    const k = lenta.valvulas[0].nudo;
+    expect(lenta.hMin[k] - lenta.z[k]).toBeGreaterThan(-1.5);
+    expect(validarMoc({ ...d, valvulas: [{ tipo: "ventosa", x: 500, dEntradaMm: 0, dSalidaMm: 0, curvaAdmision: ADM, curvaExpulsion: EXP }] })).toEqual([]);
   });
 });
