@@ -12,6 +12,7 @@ export type IdCalculadora =
   | "canales-manning"
   | "balance-embalse"
   | "tormenta-tr"
+  | "idf-uruguay"
   | "mce-amortiguacion"
   | "darcy-acuifero"
   | "acuifero-celdas"
@@ -100,6 +101,15 @@ export const registroCalculadoras: CalculadoraMeta[] = [
     ruta: "/calculadoras/tormenta-tr",
     categoria: "Hidrología",
     metodosDisponibles: ["Uruguay (Rodríguez Fontal)", "Fórmula IDF", "Tabla IDF", "Gumbel (máximos anuales)"],
+  },
+  {
+    id: "idf-uruguay",
+    nombre: "Curvas IDF de Uruguay 2026",
+    descripcion:
+      "Lámina e intensidad de diseño con las nuevas curvas IDF (P del mapa de 1 día y 10 años, CD y CT de 2026), tabla por período de retorno y comparación con Rodríguez Fontal.",
+    ruta: "/calculadoras/idf-uruguay",
+    categoria: "Hidrología",
+    metodosDisponibles: ["IDF 2026", "Comparación con Rodríguez Fontal"],
   },
   {
     id: "mce-amortiguacion",

@@ -115,6 +115,12 @@ export default function AlcancePage() {
             mayores que el doble del registro.
           </p>
           <p>
+            <strong className="text-foreground">Curvas IDF de Uruguay 2026.</strong> Aplica P(d, Tr) =
+            P(1 día, 10 años)·CD(d)·CT(Tr) con los coeficientes presentados el 17/12/2026; el valor del
+            mapa en el punto lo carga el usuario. No vale para duraciones menores a 15 minutos. La
+            comparación con Rodríguez Fontal (1980) se hace sin reducción por área.
+          </p>
+          <p>
             <strong className="text-foreground">Control de escurrimiento (MCE).</strong> Los hidrogramas
             salen de un hidrograma unitario triangular (Tp = D/2 + k·Tc, Tb = k·Tp) convolucionado a paso
             de 1 minuto con la lluvia neta C·i, con un C constante en toda la tormenta (sin pérdidas
