@@ -33,6 +33,7 @@ import {
   type PeriodoRetorno,
   type ResultadoTormenta,
 } from "@/lib/calc/hidraulica/tormenta";
+import { coefDuracion2026, D_MIN_HORAS } from "@/lib/calc/hidraulica/idf-uruguay-2026";
 import { descargarCsv, descargarXlsx, numeroDeCelda, type TablaSalida } from "@/lib/calculadoras/tablas";
 import { aNumero, fmt } from "@/lib/calculadoras/formato";
 import { buscarCalculadora } from "@/lib/calculadoras/registry";
@@ -40,6 +41,7 @@ import { buscarCalculadora } from "@/lib/calculadoras/registry";
 const meta = buscarCalculadora("tormenta-tr");
 
 const METODOS = {
+  "Uruguay 2026": "uruguay2026",
   "Uruguay (Rodríguez Fontal)": "uruguay",
   "Fórmula IDF": "formula",
   "Tabla IDF": "tabla",
@@ -83,14 +85,15 @@ function tablaSalida(r: ResultadoTormenta): TablaSalida {
 }
 
 export default function TormentaTrPage() {
-  const [metodoNombre, setMetodoNombre] = useCampo("metodo", "Uruguay (Rodríguez Fontal)");
-  const metodo: Metodo = METODOS[metodoNombre as keyof typeof METODOS] ?? "uruguay";
+  const [metodoNombre, setMetodoNombre] = useCampo("metodo", "Uruguay 2026");
+  const metodo: Metodo = METODOS[metodoNombre as keyof typeof METODOS] ?? "uruguay2026";
   const [modo, setModo] = useCampo("modo", MODOS_TORMENTA[0]);
   const [intervaloTexto, setIntervalo] = useCampo("intervalo", "5");
   const [hieto, setHieto] = useTabla("hietograma", HIETOGRAMA_EJEMPLO);
   const [totalTexto, setTotal] = useCampo("total", "60");
   const [duracionTexto, setDuracion] = useCampo("duracion", "120");
   // IDF
+  const [p1d10Texto, setP1d10] = useCampo("p1d10", "127,4");
   const [p310Texto, setP310] = useCampo("p310", "85");
   const [areaTexto, setArea] = useCampo("area", "0");
   const [kTexto, setK] = useCampo("K", "800");
@@ -130,7 +133,9 @@ export default function TormentaTrPage() {
   const validacionTabla = useMemo(() => validarTablaIdf(tablaIdf, tablaEn.startsWith("Lámina")), [tablaIdf, tablaEn]);
   const validacionMaximos = useMemo(() => validarMaximos(maximos), [maximos]);
   let modelo: ModeloIdf | null = null;
-  if (metodo === "uruguay") {
+  if (metodo === "uruguay2026") {
+    modelo = { tipo: "uruguay2026", p1d10Mm: num(p1d10Texto, "P(1 día, 10 años)") };
+  } else if (metodo === "uruguay") {
     modelo = { tipo: "uruguay", p310Mm: num(p310Texto, "P(3,10)"), areaKm2: num(areaTexto, "El área", 0, false) };
   } else if (metodo === "formula") {
     modelo = { tipo: "formula", K: num(kTexto, "K"), m: num(mTexto, "m"), c: num(cTexto, "c", 0, false), n: num(nTexto, "n") };
@@ -210,6 +215,25 @@ export default function TormentaTrPage() {
 
           <div className="space-y-4">
             <p className="spec-label">Curvas intensidad-duración-frecuencia</p>
+            {metodo === "uruguay2026" && (
+              <>
+                <div className="w-1/2 pr-2">
+                  <CampoNumerico
+                    id="p1d10"
+                    etiqueta="P(1 día, 10 años) del punto"
+                    sufijo="mm"
+                    valor={p1d10Texto}
+                    onChange={setP1d10}
+                    advertencia="Del mapa nacional de las curvas 2026 (Montevideo ≈ 127,4 mm)."
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  P(d,Tr) = P(1 día,10 años) · CD(d) · CT(Tr), con CT(Tr) = 0,5700 + 0,1867·ln(Tr); CD(d) = 0,4334·d/(d+0,0157)^0,6126 si
+                  d ≤ 3 h y 0,8371·d/(d+1,5550)^0,8802 si d &gt; 3 h. Lluvia puntual, sin reducción por área; no se usa para duraciones
+                  menores a 15 min.
+                </p>
+              </>
+            )}
             {metodo === "uruguay" && (
               <>
                 <div className="grid grid-cols-2 gap-4">
@@ -505,7 +529,32 @@ function filasDetalle(r: ResultadoTormenta, modelo: ModeloIdf, intervalo: number
     },
     { etiqueta: "i", formula: "P_máx / d", sustitucion: `${fmt(c.laminaMm, 2)} / ${fmt(c.duracionMin / 60, 4)} h`, valor: `${fmt(c.intensidadMmH, 2)} mm/h` },
   ];
-  if (modelo.tipo === "uruguay") {
+  if (modelo.tipo === "uruguay2026") {
+    const dh = c.duracionMin / 60;
+    const cd = coefDuracion2026(dh);
+    const ct = c.laminaMm / (modelo.p1d10Mm * cd);
+    filas.push(
+      {
+        etiqueta: "CD(d)",
+        formula: dh <= 3 ? "0,4334·d / (d + 0,0157)^0,6126" : "0,8371·d / (d + 1,5550)^0,8802",
+        sustitucion: dh <= 3 ? `0,4334·${fmt(dh, 4)} / (${fmt(dh, 4)} + 0,0157)^0,6126` : `0,8371·${fmt(dh, 4)} / (${fmt(dh, 4)} + 1,5550)^0,8802`,
+        valor: fmt(cd, 4),
+      },
+      {
+        etiqueta: "CT necesario",
+        formula: "P_máx / (P(1 día,10 años)·CD)",
+        sustitucion: `${fmt(c.laminaMm, 2)} / (${fmt(modelo.p1d10Mm, 1)} · ${fmt(cd, 4)})`,
+        valor: fmt(ct, 4),
+      },
+      {
+        etiqueta: "Tr",
+        formula: "e^((CT − 0,5700)/0,1867)",
+        sustitucion: `e^((${fmt(ct, 4)} − 0,5700)/0,1867)`,
+        valor: textoTr(c),
+      }
+    );
+    if (dh < D_MIN_HORAS) filas.push({ etiqueta: "Aviso", valor: "duración < 15 min, fuera del rango de las curvas 2026" });
+  } else if (modelo.tipo === "uruguay") {
     const dh = c.duracionMin / 60;
     const cd = coefDuracion(dh);
     const ca = coefArea(modelo.areaKm2, dh);

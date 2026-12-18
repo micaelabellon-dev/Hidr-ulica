@@ -91,3 +91,24 @@ describe("tormenta", () => {
     expect(r.critico.duracionMin).toBe(15);
   });
 });
+
+describe("IDF Uruguay 2026 en el período de retorno", () => {
+  const m: ModeloIdf = { tipo: "uruguay2026", p1d10Mm: 127.4 };
+  it("invierte la lámina de la tabla de Montevideo (1 h)", () => {
+    // Montevideo, 1 h: Tr 10 → 54,7 mm; Tr 50 → 71,2; Tr 100 → 78,3.
+    for (const [T, p] of [[10, 54.7], [50, 71.2], [100, 78.3]] as const) {
+      expect(periodoRetorno(m, 60, p).T).toBeGreaterThan(T * 0.97);
+      expect(periodoRetorno(m, 60, p).T).toBeLessThan(T * 1.03);
+    }
+  });
+  it("ida y vuelta i(d, T) → T", () => {
+    for (const d of [15, 60, 180, 360, 1440]) {
+      for (const T of [2, 25, 500]) expect(periodoRetorno(m, d, intensidadIdf(m, d, T)).T).toBeCloseTo(T, 4);
+    }
+  });
+  it("las duraciones < 15 min no definen la crítica y avisan", () => {
+    const r = analizarTormenta([30, 0, 0, 0], 5, m);
+    expect(r.critico.duracionMin).toBeGreaterThanOrEqual(15);
+    expect(r.avisos.some((a) => a.includes("15 min"))).toBe(true);
+  });
+});

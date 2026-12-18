@@ -109,7 +109,8 @@ export default function AlcancePage() {
             <strong className="text-foreground">Período de retorno de una tormenta.</strong> Las láminas
             máximas por duración salen de ventanas móviles sobre el hietograma a intervalo fijo, sin
             corregir el efecto del intervalo de registro. El TR se obtiene invirtiendo la IDF elegida:
-            con Rodríguez Fontal (1980), la del P(3,10) del punto y, si se carga un área, la corrección
+            con las curvas 2026, la del P(1 día, 10 años) del punto, sin corrección areal y sin contar
+            para la duración crítica las duraciones menores a 15 minutos; con Rodríguez Fontal (1980), la del P(3,10) del punto y, si se carga un área, la corrección
             areal CA; con una tabla, interpolando en la variable de Gumbel y en log-log entre
             duraciones; con máximos anuales, un ajuste de Gumbel por momentos, poco confiable para TR
             mayores que el doble del registro.
