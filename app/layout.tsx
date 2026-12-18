@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Cormorant_Garamond, IBM_Plex_Mono, Manrope } from "next/font/google";
+import localFont from "next/font/local";
 import { Shell } from "@/components/shell/Shell";
 import { scriptTemaInicial } from "@/components/TemaToggle";
 import "./globals.css";
@@ -10,26 +10,39 @@ import "./globals.css";
  * es decorativa: números, cotas y unidades van en ancho fijo para que no
  * bailen al recalcular mientras se tipea. Mismo criterio tipográfico que el
  * resto de las herramientas de cálculo de la oficina.
+ *
+ * Las fuentes van en el repo (app/fuentes) en vez de bajarse de Google en
+ * cada build: si la descarga falla, el deploy entero se cae.
  */
-const sans = Manrope({
+const sans = localFont({
   variable: "--font-body",
-  subsets: ["latin"],
   display: "swap",
-  weight: ["400", "500", "600", "700", "800"],
+  src: [
+    { path: "./fuentes/manrope-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fuentes/manrope-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "./fuentes/manrope-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "./fuentes/manrope-latin-700-normal.woff2", weight: "700", style: "normal" },
+    { path: "./fuentes/manrope-latin-800-normal.woff2", weight: "800", style: "normal" },
+  ],
 });
 
-const mono = IBM_Plex_Mono({
+const mono = localFont({
   variable: "--font-mono-tecnica",
-  subsets: ["latin"],
   display: "swap",
-  weight: ["400", "500"],
+  src: [
+    { path: "./fuentes/ibm-plex-mono-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fuentes/ibm-plex-mono-latin-500-normal.woff2", weight: "500", style: "normal" },
+  ],
 });
 
-const display = Cormorant_Garamond({
+const display = localFont({
   variable: "--font-display",
-  subsets: ["latin"],
   display: "swap",
-  weight: ["400", "500", "600"],
+  src: [
+    { path: "./fuentes/cormorant-garamond-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fuentes/cormorant-garamond-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "./fuentes/cormorant-garamond-latin-600-normal.woff2", weight: "600", style: "normal" },
+  ],
 });
 
 const descripcion =
