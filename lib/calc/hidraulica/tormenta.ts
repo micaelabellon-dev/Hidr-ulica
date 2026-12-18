@@ -1,4 +1,5 @@
 import { numeroDeCelda, type EspecColumna } from "@/lib/calculadoras/tablas";
+import { D_MIN_HORAS, lamina2026 } from "./idf-uruguay-2026";
 
 /**
  * Período de retorno de una tormenta observada.
@@ -12,6 +13,11 @@ import { numeroDeCelda, type EspecColumna } from "@/lib/calculadoras/tablas";
  * 3. El TR de la tormenta es el máximo entre duraciones (duración crítica).
  *
  * IDF disponibles:
+ *   - Uruguay 2026 (OPP–BID–FING):  P(d, Tr) = P(1 día,10 años) · CD(d) · CT(Tr)
+ *       CT(Tr) = 0,5700 + 0,1867 · ln(Tr)
+ *       CD(d)  = 0,4334·d / (d + 0,0157)^0,6126   si d ≤ 3 h
+ *              = 0,8371·d / (d + 1,5550)^0,8802   si d > 3 h
+ *     lluvia puntual, sin reducción por área (ver idf-uruguay-2026.ts).
  *   - Uruguay (Rodríguez Fontal, 1980):  P(d, T, A) = P(3,10) · CT(T) · CD(d) · CA(A, d)
  *       CT(T)   = 0,5786 − 0,4312 · log₁₀[ln(T / (T − 1))]
  *       CD(d)   = 0,6208·d / (d + 0,0137)^0,5639   si d < 3 h
@@ -27,6 +33,7 @@ import { numeroDeCelda, type EspecColumna } from "@/lib/calculadoras/tablas";
  */
 
 export type ModeloIdf =
+  | { tipo: "uruguay2026"; p1d10Mm: number }
   | { tipo: "uruguay"; p310Mm: number; areaKm2: number }
   | { tipo: "formula"; K: number; m: number; c: number; n: number }
   | { tipo: "tabla"; puntos: PuntoIdf[] }
@@ -64,6 +71,9 @@ export function trDesdeCoefTr(ct: number): number {
   const z = 10 ** ((0.5786 - ct) / 0.4312);
   return Math.exp(z) / Math.expm1(z);
 }
+
+/** Tr de las curvas 2026 a partir de CT, en forma cerrada: Tr = e^((CT − 0,57)/0,1867). */
+export const trDesdeCoefTr2026 = (ct: number) => Math.exp((ct - 0.57) / 0.1867);
 
 /** Variable reducida de Gumbel para un período de retorno T (años, > 1). */
 export const variableGumbel = (T: number) => -Math.log(-Math.log(1 - 1 / T));
@@ -103,6 +113,10 @@ function duracionesDe(modelo: ModeloIdf): number[] {
 
 /** Intensidad de diseño i(d, T), en mm/h. */
 export function intensidadIdf(modelo: ModeloIdf, duracionMin: number, T: number): number {
+  if (modelo.tipo === "uruguay2026") {
+    const dh = duracionMin / 60;
+    return lamina2026(modelo.p1d10Mm, dh, T) / dh;
+  }
   if (modelo.tipo === "uruguay") {
     const dh = duracionMin / 60;
     return laminaUruguay(modelo.p310Mm, dh, T, modelo.areaKm2) / dh;
@@ -207,7 +221,10 @@ export function analizarTormenta(
     ...m,
     ...periodoRetorno(modelo, m.duracionMin, m.intensidadMmH),
   }));
-  const critico = maximos.reduce((a, b) => (b.T > a.T + 1e-9 ? b : a));
+  // Con las curvas 2026 las duraciones < 15 min quedan fuera del rango de validez: no definen la crítica.
+  const validas =
+    modelo.tipo === "uruguay2026" ? maximos.filter((m) => m.duracionMin / 60 >= D_MIN_HORAS - 1e-9) : maximos;
+  const critico = (validas.length ? validas : maximos).reduce((a, b) => (b.T > a.T + 1e-9 ? b : a));
   const total = maximos[maximos.length - 1];
   const ds = duracionesDe(modelo);
   if (ds.length) {
@@ -215,6 +232,14 @@ export function analizarTormenta(
     if (fueraRango.length) {
       avisos.push(
         `La IDF cargada cubre de ${ds[0]} a ${ds[ds.length - 1]} min: para duraciones fuera de ese rango se extrapola en log-log y el TR es menos confiable.`
+      );
+    }
+  }
+  if (modelo.tipo === "uruguay2026") {
+    const cortas = maximos.filter((m) => m.duracionMin / 60 < D_MIN_HORAS - 1e-9);
+    if (cortas.length) {
+      avisos.push(
+        `Las curvas 2026 no se usan para duraciones menores a ${D_MIN_HORAS * 60} min: el TR de ${cortas.length === 1 ? "la duración" : "las duraciones"} ${cortas.map((m) => `${fmtMin(m.duracionMin)} min`).join(", ")} se extrapola y no cuenta para la duración crítica.`
       );
     }
   }
@@ -238,6 +263,8 @@ export function analizarTormenta(
     avisos,
   };
 }
+
+const fmtMin = (m: number) => String(+m.toFixed(1)).replace(".", ",");
 
 // ── Columnas y validación ──────────────────────────────────────────────────
 

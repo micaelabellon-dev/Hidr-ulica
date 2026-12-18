@@ -97,10 +97,10 @@ export const registroCalculadoras: CalculadoraMeta[] = [
     id: "tormenta-tr",
     nombre: "Período de retorno de una tormenta",
     descripcion:
-      "TR de una lluvia observada (hietograma, acumulada o total) por duración, con las IDF de Uruguay (Rodríguez Fontal), una fórmula, una tabla IDF o un ajuste de Gumbel a máximos anuales.",
+      "TR de una lluvia observada (hietograma, acumulada o total) por duración, con las IDF de Uruguay 2026 o las de Rodríguez Fontal, una fórmula, una tabla IDF o un ajuste de Gumbel a máximos anuales.",
     ruta: "/calculadoras/tormenta-tr",
     categoria: "Hidrología",
-    metodosDisponibles: ["Uruguay (Rodríguez Fontal)", "Fórmula IDF", "Tabla IDF", "Gumbel (máximos anuales)"],
+    metodosDisponibles: ["Uruguay 2026", "Uruguay (Rodríguez Fontal)", "Fórmula IDF", "Tabla IDF", "Gumbel (máximos anuales)"],
   },
   {
     id: "idf-uruguay",
